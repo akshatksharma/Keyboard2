@@ -8,6 +8,7 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
 
     public let controller: KeyboardController
     public let feedbackGenerator: KeyboardFeedbackGenerator
+    public let traceRecorder: TouchTraceRecorder
     public let inputModeSwitchButton = UIButton(type: .custom)
 
     private let solidBackdropView = UIView()
@@ -27,25 +28,44 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
         }
     }
 
+    public var onDebugTraceTap: (() -> Void)? {
+        didSet {
+            accessoryBar.onDebugTraceTap = onDebugTraceTap
+        }
+    }
+
+    public var onDebugTraceLongPress: (() -> Void)? {
+        didSet {
+            accessoryBar.onDebugTraceLongPress = onDebugTraceLongPress
+        }
+    }
+
     private let managesOwnHeight: Bool
     private let rendersSystemBackdrop: Bool
 
     public init(
         controller: KeyboardController,
         feedbackGenerator: KeyboardFeedbackGenerator = KeyboardFeedbackGenerator(),
+        traceRecorder: TouchTraceRecorder = TouchTraceRecorder(),
         managesOwnHeight: Bool = true,
         rendersSystemBackdrop: Bool = false
     ) {
         self.controller = controller
         self.feedbackGenerator = feedbackGenerator
+        self.traceRecorder = traceRecorder
         self.managesOwnHeight = managesOwnHeight
         self.rendersSystemBackdrop = rendersSystemBackdrop
         self.glassBackdropView = UIVisualEffectView(effect: UIGlassEffect())
         self.accessoryBar = KeyboardAccessoryBar(controller: controller)
-        self.gridView = KeyboardGridView(controller: controller, feedback: feedbackGenerator)
+        self.gridView = KeyboardGridView(
+            controller: controller,
+            feedback: feedbackGenerator,
+            traceRecorder: traceRecorder
+        )
 
         super.init(frame: CGRect(x: 0, y: 0, width: 393, height: KeyboardLayoutMetrics.portraitPhone.totalHeight))
         backgroundColor = .clear
+        isMultipleTouchEnabled = true
         translatesAutoresizingMaskIntoConstraints = !managesOwnHeight
 
         setupHierarchy()
@@ -54,6 +74,28 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    /// Routes empty-slot touches just above the top key row (within 16pt) down into gridView
+    /// so fast high taps on Q..P aren't dropped by the accessory bar.
+    public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        if hit === self, point.y >= gridView.frame.minY - 16, bounds.contains(point) {
+            return gridView
+        }
+        return hit
+    }
+
+    public func showAccessoryStatus(_ message: String) {
+        accessoryBar.showTransientStatus(message)
+    }
+
+    public func formattedTraceReport(hasFullAccess: Bool? = nil) -> String {
+        traceRecorder.formattedReport(
+            gridSize: gridView.bounds.size,
+            plane: controller.plane,
+            hasFullAccess: hasFullAccess
+        )
     }
 
     private func setupHierarchy() {

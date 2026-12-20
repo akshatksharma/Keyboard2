@@ -27,6 +27,15 @@ final class KeyboardViewController: UIInputViewController {
             for: .allTouchEvents
         )
 
+        #if DEBUG
+        keyboardInputView.onDebugTraceTap = { [weak self] in
+            self?.copyTouchTraceToPasteboard()
+        }
+        keyboardInputView.onDebugTraceLongPress = { [weak self] in
+            self?.dumpTouchTraceIntoTextField()
+        }
+        #endif
+
         // Mount inside UIInputViewController's system-managed view rather than replacing self.inputView
         // in viewDidLoad, so UIKit sizes the width to the host keyboard container and respects our height constraint.
         view.backgroundColor = .clear
@@ -52,6 +61,7 @@ final class KeyboardViewController: UIInputViewController {
 
         hasDictationKey = true
         keyboardInputView.feedbackGenerator.isEnabled = hasFullAccess
+        keyboardInputView.feedbackGenerator.prepare()
         keyboardController.updateNeedsGlobeKey(needsInputModeSwitchKey)
         keyboardController.updateTheme(themeStore.loadSelectedTheme())
         keyboardController.syncHostContext()
@@ -93,4 +103,33 @@ final class KeyboardViewController: UIInputViewController {
         super.selectionDidChange(textInput)
         keyboardController.syncHostContext()
     }
+
+    #if DEBUG
+    private func copyTouchTraceToPasteboard() {
+        let count = keyboardInputView.traceRecorder.entries.count
+        guard count > 0 else {
+            keyboardInputView.showAccessoryStatus("No touch events yet")
+            return
+        }
+        guard hasFullAccess else {
+            keyboardInputView.showAccessoryStatus("Long-press bug to paste trace")
+            return
+        }
+        let report = keyboardInputView.formattedTraceReport(hasFullAccess: hasFullAccess)
+        UIPasteboard.general.string = report
+        keyboardInputView.showAccessoryStatus("Copied trace (\(count) events)")
+    }
+
+    private func dumpTouchTraceIntoTextField() {
+        let count = keyboardInputView.traceRecorder.entries.count
+        guard count > 0 else {
+            keyboardInputView.showAccessoryStatus("No touch events yet")
+            return
+        }
+        let report = keyboardInputView.formattedTraceReport(hasFullAccess: hasFullAccess)
+        textDocumentProxy.insertText("\n" + report + "\n")
+        keyboardInputView.traceRecorder.clear()
+        keyboardInputView.showAccessoryStatus("Dumped trace (\(count) events)")
+    }
+    #endif
 }

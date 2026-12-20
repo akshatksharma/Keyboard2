@@ -81,14 +81,17 @@ private struct LivePreviewView: View {
     @State private var selectedFieldType: KeyboardFieldType = .default
     @State private var controller: KeyboardController?
     @State private var mockProxy: MockTextDocumentProxy?
+    @State private var traceRecorder = TouchTraceRecorder()
+    @State private var traceSummary = TouchTraceRecorder.Summary()
+    @State private var copiedFeedback = false
 
     private let themeStore = KeyboardThemeStore()
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Live Buffer (tap keys below)")
+            VStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Live Buffer (type fast below to test multi-touch)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
@@ -98,8 +101,56 @@ private struct LivePreviewView: View {
                             .foregroundStyle(previewBufferText.isEmpty ? .tertiary : .primary)
                             .padding(10)
                     }
-                    .frame(height: 92)
+                    .frame(height: 84)
                     .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                }
+                .padding(.horizontal)
+
+                // Live multi-touch diagnostics bar
+                VStack(spacing: 6) {
+                    HStack(spacing: 10) {
+                        Text("Down: \(traceSummary.totalDowns)")
+                        Text("Commit: \(traceSummary.commits)")
+                        Text("Roll: \(traceSummary.rollovers)")
+                        Text("Miss: \(traceSummary.misses)")
+                            .foregroundStyle(traceSummary.misses > 0 ? .orange : .secondary)
+                        Text("Cancel: \(traceSummary.cancels)")
+                            .foregroundStyle(traceSummary.cancels > 0 ? .red : .secondary)
+                    }
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+
+                    HStack(spacing: 8) {
+                        Button(copiedFeedback ? "Copied!" : "Copy Trace") {
+                            let report = currentTraceReport()
+                            UIPasteboard.general.string = report
+                            copiedFeedback = true
+                            Task {
+                                try? await Task.sleep(for: .seconds(1.5))
+                                copiedFeedback = false
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(traceSummary.totalDowns == 0 && traceSummary.misses == 0)
+
+                        ShareLink(item: currentTraceReport()) {
+                            Label("Share", systemImage: "square.and.arrow.up")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(traceSummary.totalDowns == 0 && traceSummary.misses == 0)
+
+                        Button("Reset") {
+                            mockProxy?.beforeCursor = ""
+                            mockProxy?.afterCursor = ""
+                            previewBufferText = ""
+                            traceRecorder.clear()
+                            controller?.syncHostContext()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
                 }
                 .padding(.horizontal)
 
@@ -111,29 +162,23 @@ private struct LivePreviewView: View {
                     }
                     .pickerStyle(.segmented)
 
-                    Button("Clear") {
-                        mockProxy?.beforeCursor = ""
-                        mockProxy?.afterCursor = ""
-                        previewBufferText = ""
-                        controller?.syncHostContext()
+                    Picker("Field", selection: $selectedFieldType) {
+                        Text("Std").tag(KeyboardFieldType.default)
+                        Text("Email").tag(KeyboardFieldType.emailAddress)
+                        Text("URL").tag(KeyboardFieldType.url)
                     }
-                    .buttonStyle(.bordered)
+                    .pickerStyle(.segmented)
                 }
                 .padding(.horizontal)
 
-                Picker("Field Type", selection: $selectedFieldType) {
-                    Text("Default").tag(KeyboardFieldType.default)
-                    Text("Email").tag(KeyboardFieldType.emailAddress)
-                    Text("URL").tag(KeyboardFieldType.url)
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal)
-
-                Spacer(minLength: 8)
+                Spacer(minLength: 4)
 
                 if let controller {
-                    KeyboardInputViewRepresentable(controller: controller)
-                        .frame(height: KeyboardLayoutMetrics.portraitPhone.totalHeight)
+                    KeyboardInputViewRepresentable(
+                        controller: controller,
+                        traceRecorder: traceRecorder
+                    )
+                    .frame(height: KeyboardLayoutMetrics.portraitPhone.totalHeight)
                 }
             }
             .padding(.top, 8)
@@ -155,11 +200,25 @@ private struct LivePreviewView: View {
         }
     }
 
+    private func currentTraceReport() -> String {
+        let plane = controller?.plane ?? .alphabetic
+        let report = traceRecorder.formattedReport(
+            gridSize: CGSize(width: 393, height: KeyboardLayoutMetrics.portraitPhone.gridHeight),
+            plane: plane,
+            hasFullAccess: nil
+        )
+        return report + "\n# output_text: \"\(previewBufferText)\""
+    }
+
     private func setupPreviewIfNeeded() {
         guard controller == nil else { return }
 
         let initialTheme = themeStore.loadSelectedTheme()
         selectedTheme = initialTheme
+
+        traceRecorder.onUpdate = { summary in
+            traceSummary = summary
+        }
 
         let scheme: KeyboardColorScheme = (systemColorScheme == .dark) ? .dark : .light
         let proxy = MockTextDocumentProxy(
@@ -175,7 +234,7 @@ private struct LivePreviewView: View {
             theme: initialTheme,
             suggestionProvider: suggestionProvider
         )
-        keyboardController.updateNeedsGlobeKey(true)
+        keyboardController.updateNeedsGlobeKey(false)
 
         self.mockProxy = proxy
         self.controller = keyboardController

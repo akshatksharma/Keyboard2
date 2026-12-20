@@ -1,16 +1,28 @@
 import KeyboardCore
 import UIKit
 
-/// Top ~44pt strip hosting predictive suggestions and a reserved action slot for future dictation.
+/// Top ~40pt strip hosting predictive suggestions, a reserved dictation slot,
+/// and an optional debug trace export button. Empty areas pass touches through
+/// so slight upward overshoot on the top letter row never drops a keystroke.
 final class KeyboardAccessoryBar: UIView {
     private let controller: KeyboardController
     private var slotButtons: [UIButton] = []
     private var dividers: [UIView] = []
     private let bottomSeparator = UIView()
     private let trailingActionButton = UIButton(type: .system)
+    private let debugTraceButton = UIButton(type: .system)
+    private let statusBannerLabel = UILabel()
 
     private var displayedSuggestions: [TextSuggestion] = []
+    private var statusClearTask: Task<Void, Never>?
+
     var onTrailingActionTap: (() -> Void)?
+    var onDebugTraceTap: (() -> Void)? {
+        didSet { updateDebugButtonVisibility() }
+    }
+    var onDebugTraceLongPress: (() -> Void)? {
+        didSet { updateDebugButtonVisibility() }
+    }
 
     init(controller: KeyboardController) {
         self.controller = controller
@@ -30,9 +42,21 @@ final class KeyboardAccessoryBar: UIView {
 
         for _ in 0..<2 {
             let divider = UIView()
+            divider.isUserInteractionEnabled = false
             addSubview(divider)
             dividers.append(divider)
         }
+
+        let bugConfig = UIImage.SymbolConfiguration(pointSize: 14, weight: .medium)
+        debugTraceButton.setImage(UIImage(systemName: "ant", withConfiguration: bugConfig), for: .normal)
+        debugTraceButton.accessibilityLabel = "Copy Touch Trace"
+        debugTraceButton.alpha = 0.55
+        debugTraceButton.isHidden = true
+        debugTraceButton.addTarget(self, action: #selector(handleDebugTraceTap), for: .touchUpInside)
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleDebugTraceLongPress(_:)))
+        longPress.minimumPressDuration = 0.45
+        debugTraceButton.addGestureRecognizer(longPress)
+        addSubview(debugTraceButton)
 
         let micConfig = UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)
         trailingActionButton.setImage(UIImage(systemName: "mic", withConfiguration: micConfig), for: .normal)
@@ -41,12 +65,48 @@ final class KeyboardAccessoryBar: UIView {
         trailingActionButton.addTarget(self, action: #selector(handleTrailingActionTap), for: .touchUpInside)
         addSubview(trailingActionButton)
 
+        statusBannerLabel.font = UIFont.systemFont(ofSize: 13, weight: .medium)
+        statusBannerLabel.textAlignment = .center
+        statusBannerLabel.isUserInteractionEnabled = false
+        statusBannerLabel.isHidden = true
+        addSubview(statusBannerLabel)
+
+        bottomSeparator.isUserInteractionEnabled = false
         addSubview(bottomSeparator)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    /// Pass empty-space touches through to KeyboardInputView -> KeyboardGridView so high taps on Q..P aren't dropped.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let candidate = super.hitTest(point, with: event)
+        if candidate === self {
+            return nil
+        }
+        return candidate
+    }
+
+    func showTransientStatus(_ message: String) {
+        statusClearTask?.cancel()
+        statusBannerLabel.text = message
+        statusBannerLabel.isHidden = false
+        for button in slotButtons { button.alpha = 0 }
+        for divider in dividers { divider.alpha = 0 }
+
+        statusClearTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(1.8))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.statusBannerLabel.isHidden = true
+            for button in self.slotButtons { button.alpha = 1 }
+            for divider in self.dividers { divider.alpha = 1 }
+        }
     }
 
     override func updateProperties() {
@@ -59,6 +119,8 @@ final class KeyboardAccessoryBar: UIView {
         displayedSuggestions = suggestions
         bottomSeparator.backgroundColor = palette.accessorySeparator.uiColor
         trailingActionButton.tintColor = palette.suggestionForeground.uiColor
+        debugTraceButton.tintColor = palette.suggestionForeground.uiColor
+        statusBannerLabel.textColor = palette.suggestionForeground.uiColor
 
         let foreground = palette.suggestionForeground.uiColor
         let highlightBackground = palette.suggestionHighlightBackground.uiColor
@@ -88,10 +150,12 @@ final class KeyboardAccessoryBar: UIView {
         super.layoutSubviews()
         guard bounds.width > 0, bounds.height > 0 else { return }
 
-        let trailingSlotWidth: CGFloat = 44
-        let suggestionsWidth = max(0, bounds.width - trailingSlotWidth - 8)
+        let trailingSlotWidth: CGFloat = 40
+        let debugSlotWidth: CGFloat = debugTraceButton.isHidden ? 0 : 34
+        let rightReserved = trailingSlotWidth + debugSlotWidth + 6
+        let suggestionsWidth = max(0, bounds.width - rightReserved - 6)
         let slotWidth = suggestionsWidth / 3.0
-        let verticalInset: CGFloat = 6
+        let verticalInset: CGFloat = 5
         let buttonHeight = max(0, bounds.height - (verticalInset * 2))
 
         for (index, button) in slotButtons.enumerated() {
@@ -106,8 +170,10 @@ final class KeyboardAccessoryBar: UIView {
 
         for (index, divider) in dividers.enumerated() {
             let x = 4 + (CGFloat(index + 1) * slotWidth)
-            divider.frame = CGRect(x: x, y: 12, width: 0.5, height: max(0, bounds.height - 24))
+            divider.frame = CGRect(x: x, y: 11, width: 0.5, height: max(0, bounds.height - 22))
         }
+
+        statusBannerLabel.frame = CGRect(x: 8, y: 0, width: max(0, suggestionsWidth), height: bounds.height)
 
         trailingActionButton.frame = CGRect(
             x: bounds.width - trailingSlotWidth - 4,
@@ -116,7 +182,24 @@ final class KeyboardAccessoryBar: UIView {
             height: bounds.height
         )
 
+        if !debugTraceButton.isHidden {
+            debugTraceButton.frame = CGRect(
+                x: trailingActionButton.frame.minX - debugSlotWidth,
+                y: 0,
+                width: debugSlotWidth,
+                height: bounds.height
+            )
+        }
+
         bottomSeparator.frame = CGRect(x: 0, y: bounds.height - 0.5, width: bounds.width, height: 0.5)
+    }
+
+    private func updateDebugButtonVisibility() {
+        let shouldShow = (onDebugTraceTap != nil || onDebugTraceLongPress != nil)
+        if debugTraceButton.isHidden == shouldShow {
+            debugTraceButton.isHidden = !shouldShow
+            setNeedsLayout()
+        }
     }
 
     @objc private func handleSuggestionTap(_ sender: UIButton) {
@@ -127,5 +210,14 @@ final class KeyboardAccessoryBar: UIView {
 
     @objc private func handleTrailingActionTap() {
         onTrailingActionTap?()
+    }
+
+    @objc private func handleDebugTraceTap() {
+        onDebugTraceTap?()
+    }
+
+    @objc private func handleDebugTraceLongPress(_ recognizer: UILongPressGestureRecognizer) {
+        guard recognizer.state == .began else { return }
+        onDebugTraceLongPress?()
     }
 }

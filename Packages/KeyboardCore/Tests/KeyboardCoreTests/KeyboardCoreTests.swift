@@ -221,3 +221,33 @@ struct KeyboardControllerTests {
         #expect(controller.shiftState == .lowercase)
     }
 }
+
+@Suite("TouchTraceRecorder")
+@MainActor
+struct TouchTraceRecorderTests {
+    @Test("Records summary counts, enforces ring buffer cap, and formats compact report")
+    func traceRecordingAndFormatting() {
+        let recorder = TouchTraceRecorder(maxEntries: 3)
+        let t1 = NSObject()
+        let id1 = ObjectIdentifier(t1)
+
+        recorder.record(kind: .down, touchID: id1, timestamp: 10.0, point: CGPoint(x: 50, y: 20), keyID: KeyID("letter.e"), detail: "active=1")
+        recorder.record(kind: .rollover, touchID: id1, timestamp: 10.025, point: CGPoint(x: 50, y: 20), keyID: KeyID("letter.e"), detail: "flushed_before=space", isCommit: true)
+        recorder.record(kind: .downMiss, touchID: nil, timestamp: 10.040, point: CGPoint(x: 10, y: -5), detail: "outside")
+        recorder.record(kind: .cancel, touchID: id1, timestamp: 10.060, point: CGPoint(x: 50, y: 20), keyID: KeyID("letter.e"), detail: "system_cancel")
+
+        #expect(recorder.entries.count == 3)
+        #expect(recorder.summary.totalDowns == 1)
+        #expect(recorder.summary.commits == 1)
+        #expect(recorder.summary.rollovers == 1)
+        #expect(recorder.summary.misses == 1)
+        #expect(recorder.summary.cancels == 1)
+
+        let report = recorder.formattedReport(gridSize: CGSize(width: 393, height: 222), plane: .alphabetic, hasFullAccess: true)
+        #expect(report.contains("grid=393x222"))
+        #expect(report.contains("rollovers=1"))
+        #expect(report.contains("ROLLOVER"))
+        #expect(report.contains("CANCEL"))
+    }
+}
+

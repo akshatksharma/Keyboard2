@@ -1,0 +1,174 @@
+import CoreGraphics
+import Foundation
+
+/// Lightweight ring-buffer recorder for diagnosing multi-touch typing behavior
+/// (rollovers, slides, misses, cancellations, and commit timing).
+@MainActor
+public final class TouchTraceRecorder {
+    public enum EventKind: String, Sendable {
+        case down = "DOWN"
+        case downMiss = "DOWN_MISS"
+        case rollover = "ROLLOVER"
+        case slide = "SLIDE"
+        case up = "UP"
+        case cancel = "CANCEL"
+        case mode = "MODE"
+        case planeSwitch = "PLANE"
+    }
+
+    public struct Entry: Equatable, Sendable {
+        public let elapsedMs: Double
+        public let kind: EventKind
+        public let touchNumber: Int
+        public let point: CGPoint
+        public let keyID: String
+        public let detail: String
+
+        public init(
+            elapsedMs: Double,
+            kind: EventKind,
+            touchNumber: Int,
+            point: CGPoint,
+            keyID: String,
+            detail: String
+        ) {
+            self.elapsedMs = elapsedMs
+            self.kind = kind
+            self.touchNumber = touchNumber
+            self.point = point
+            self.keyID = keyID
+            self.detail = detail
+        }
+    }
+
+    public struct Summary: Equatable, Sendable {
+        public var totalDowns: Int = 0
+        public var commits: Int = 0
+        public var rollovers: Int = 0
+        public var slides: Int = 0
+        public var misses: Int = 0
+        public var cancels: Int = 0
+    }
+
+    public var isEnabled: Bool = true
+    public private(set) var entries: [Entry] = []
+    public private(set) var summary = Summary()
+    public var onUpdate: ((Summary) -> Void)?
+
+    private let maxEntries: Int
+    private var sessionOriginTimestamp: TimeInterval?
+    private var nextTouchNumber: Int = 1
+    private var touchNumbers: [ObjectIdentifier: Int] = [:]
+
+    public init(maxEntries: Int = 250) {
+        self.maxEntries = maxEntries
+    }
+
+    public func touchNumber(for touchID: ObjectIdentifier) -> Int {
+        if let existing = touchNumbers[touchID] {
+            return existing
+        }
+        let number = nextTouchNumber
+        nextTouchNumber += 1
+        touchNumbers[touchID] = number
+        return number
+    }
+
+    public func releaseTouchNumber(for touchID: ObjectIdentifier) {
+        touchNumbers.removeValue(forKey: touchID)
+    }
+
+    public func record(
+        kind: EventKind,
+        touchID: ObjectIdentifier?,
+        timestamp: TimeInterval,
+        point: CGPoint,
+        keyID: KeyID? = nil,
+        detail: String = "",
+        isCommit: Bool = false
+    ) {
+        guard isEnabled else { return }
+
+        let origin: TimeInterval
+        if let existing = sessionOriginTimestamp {
+            origin = existing
+        } else {
+            sessionOriginTimestamp = timestamp
+            origin = timestamp
+        }
+
+        let elapsedMs = max(0, (timestamp - origin) * 1000.0)
+        let number = touchID.map { touchNumber(for: $0) } ?? 0
+
+        let entry = Entry(
+            elapsedMs: elapsedMs,
+            kind: kind,
+            touchNumber: number,
+            point: point,
+            keyID: keyID?.rawValue ?? "-",
+            detail: detail
+        )
+
+        entries.append(entry)
+        if entries.count > maxEntries {
+            entries.removeFirst(entries.count - maxEntries)
+        }
+
+        switch kind {
+        case .down: summary.totalDowns += 1
+        case .downMiss: summary.misses += 1
+        case .rollover: summary.rollovers += 1
+        case .slide: summary.slides += 1
+        case .cancel: summary.cancels += 1
+        case .up, .mode, .planeSwitch: break
+        }
+        if isCommit {
+            summary.commits += 1
+        }
+
+        onUpdate?(summary)
+    }
+
+    public func clear() {
+        entries.removeAll(keepingCapacity: true)
+        summary = Summary()
+        sessionOriginTimestamp = nil
+        nextTouchNumber = 1
+        touchNumbers.removeAll(keepingCapacity: true)
+        onUpdate?(summary)
+    }
+
+    /// Formats a compact, paste-friendly report to share for debugging.
+    public func formattedReport(
+        gridSize: CGSize,
+        plane: KeyboardPlane,
+        hasFullAccess: Bool? = nil
+    ) -> String {
+        var lines: [String] = []
+        let accessLabel = hasFullAccess.map { $0 ? "true" : "false" } ?? "preview"
+        lines.append(
+            String(
+                format: "# Keyboard2 Touch Trace (grid=%.0fx%.0f, plane=%@, fullAccess=%@)",
+                gridSize.width,
+                gridSize.height,
+                plane.rawValue,
+                accessLabel
+            )
+        )
+        lines.append(
+            "# summary: downs=\(summary.totalDowns) commits=\(summary.commits) rollovers=\(summary.rollovers) slides=\(summary.slides) misses=\(summary.misses) cancels=\(summary.cancels)"
+        )
+        lines.append("# t_ms     | event     | tid  | pos(x,y)       | key              | detail")
+
+        for entry in entries {
+            let t = String(format: "%8.1f", entry.elapsedMs)
+            let kind = entry.kind.rawValue.padding(toLength: 9, withPad: " ", startingAt: 0)
+            let tid = entry.touchNumber > 0 ? String(format: "#%-3d", entry.touchNumber) : "-   "
+            let pos = String(format: "(%5.1f,%5.1f)", entry.point.x, entry.point.y)
+            let key = entry.keyID.padding(toLength: 16, withPad: " ", startingAt: 0)
+            lines.append("\(t) | \(kind) | \(tid) | \(pos) | \(key) | \(entry.detail)")
+        }
+
+        return lines.joined(separator: "\n")
+    }
+}

@@ -34,7 +34,11 @@ final class KeyboardGridView: UIView {
     private var lastLayout: [[KeyboardKey]] = []
     private var lastLaidOutBounds: CGRect = .zero
 
-    init(controller: KeyboardController, feedback: KeyboardFeedbackGenerator) {
+    init(
+        controller: KeyboardController,
+        feedback: KeyboardFeedbackGenerator,
+        traceRecorder: TouchTraceRecorder
+    ) {
         self.controller = controller
         self.feedback = feedback
         super.init(frame: .zero)
@@ -42,6 +46,7 @@ final class KeyboardGridView: UIView {
         touchController = KeyboardTouchController(
             controller: controller,
             feedback: feedback,
+            traceRecorder: traceRecorder,
             delegate: self
         )
     }
@@ -160,6 +165,8 @@ final class KeyboardGridView: UIView {
 }
 
 extension KeyboardGridView: KeyboardTouchControllerDelegate {
+    var gridBounds: CGRect { bounds }
+
     func setKeyPressed(_ keyID: KeyID, pressed: Bool) {
         activeViewsByKeyID[keyID]?.setPressed(pressed)
     }

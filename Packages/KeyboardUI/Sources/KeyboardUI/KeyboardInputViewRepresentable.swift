@@ -6,19 +6,23 @@ import UIKit
 /// an identical, interactive live keyboard preview for testing and theming.
 public struct KeyboardInputViewRepresentable: UIViewRepresentable {
     public let controller: KeyboardController
+    public let traceRecorder: TouchTraceRecorder
     public let onDictationTap: (() -> Void)?
 
     public init(
         controller: KeyboardController,
+        traceRecorder: TouchTraceRecorder = TouchTraceRecorder(),
         onDictationTap: (() -> Void)? = nil
     ) {
         self.controller = controller
+        self.traceRecorder = traceRecorder
         self.onDictationTap = onDictationTap
     }
 
     public func makeUIView(context: Context) -> KeyboardInputView {
         let inputView = KeyboardInputView(
             controller: controller,
+            traceRecorder: traceRecorder,
             managesOwnHeight: false,
             rendersSystemBackdrop: true
         )
