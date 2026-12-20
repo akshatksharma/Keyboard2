@@ -343,7 +343,9 @@ public final class KeyboardController {
         let provider = suggestionProvider
         suggestionTask = Task { [weak self] in
             do {
-                try await Task.sleep(for: .milliseconds(35))
+                // Burst-aware debounce: avoids firing synchronous UITextChecker lookups on @MainActor
+                // between rapid keystrokes (~60-140ms apart) while still refreshing promptly on pause.
+                try await Task.sleep(for: .milliseconds(150))
             } catch {
                 return
             }

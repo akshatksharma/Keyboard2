@@ -49,6 +49,7 @@ final class KeyboardViewController: UIInputViewController {
         // Mount inside UIInputViewController's system-managed view rather than replacing self.inputView
         // in viewDidLoad, so UIKit sizes the width to the host keyboard container and respects our height constraint.
         view.backgroundColor = .clear
+        view.isMultipleTouchEnabled = true
         view.addSubview(keyboardInputView)
         NSLayoutConstraint.activate([
             keyboardInputView.leadingAnchor.constraint(equalTo: view.leadingAnchor),

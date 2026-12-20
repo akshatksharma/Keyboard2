@@ -20,6 +20,7 @@ final class TouchProbeGestureRecognizer: UIGestureRecognizer, UIGestureRecognize
     private let traceRecorder: TouchTraceRecorder
     private weak var gridCoordinateView: UIView?
     private var tracked: [ObjectIdentifier: TrackedProbeTouch] = [:]
+    private var deliveredToGridIDs: Set<ObjectIdentifier> = []
 
     init(traceRecorder: TouchTraceRecorder, gridCoordinateView: UIView) {
         self.traceRecorder = traceRecorder
@@ -33,10 +34,11 @@ final class TouchProbeGestureRecognizer: UIGestureRecognizer, UIGestureRecognize
         delegate = self
     }
 
-    /// Called by KeyboardGridView.touchesBegan to confirm delivery and measure any
-    /// gesture-gate delay between probe arrival and view delivery.
+    /// Called by KeyboardGridView's touch handler to confirm delivery and measure any
+    /// gesture-gate delay between probe arrival and grid delivery.
     func markDeliveredToGrid(touchID: ObjectIdentifier) -> Double? {
-        guard var entry = tracked[touchID] else { return nil }
+        deliveredToGridIDs.insert(touchID)
+        guard var entry = tracked[touchID] else { return 0 }
         entry.deliveredToGrid = true
         tracked[touchID] = entry
         return max(0, (CACurrentMediaTime() - entry.probeWallTime) * 1000.0)
@@ -48,13 +50,17 @@ final class TouchProbeGestureRecognizer: UIGestureRecognizer, UIGestureRecognize
 
         for uiTouch in touches {
             let id = ObjectIdentifier(uiTouch)
-            tracked[id] = TrackedProbeTouch(
+            var entry = TrackedProbeTouch(
                 beganTimestamp: uiTouch.timestamp,
                 probeWallTime: nowWall,
                 hitViewDescription: Self.describeView(uiTouch.view),
                 majorRadius: uiTouch.majorRadius,
                 allTouchesCount: allCount
             )
+            if deliveredToGridIDs.contains(id) {
+                entry.deliveredToGrid = true
+            }
+            tracked[id] = entry
         }
     }
 
@@ -69,6 +75,7 @@ final class TouchProbeGestureRecognizer: UIGestureRecognizer, UIGestureRecognize
     override func reset() {
         super.reset()
         tracked.removeAll(keepingCapacity: true)
+        deliveredToGridIDs.removeAll(keepingCapacity: true)
     }
 
     // MARK: - UIGestureRecognizerDelegate
@@ -147,9 +154,10 @@ final class TouchProbeGestureRecognizer: UIGestureRecognizer, UIGestureRecognize
     private func finish(_ touches: Set<UITouch>, endKind: String) {
         for uiTouch in touches {
             let id = ObjectIdentifier(uiTouch)
+            let wasDelivered = deliveredToGridIDs.remove(id) != nil
             guard let entry = tracked.removeValue(forKey: id) else { continue }
 
-            if !entry.deliveredToGrid {
+            if !entry.deliveredToGrid && !wasDelivered {
                 let point = gridCoordinateView.map { uiTouch.location(in: $0) } ?? uiTouch.location(in: view)
                 let dwellMs = max(0, (uiTouch.timestamp - entry.beganTimestamp) * 1000.0)
                 let lagMs = max(0, (entry.probeWallTime - entry.beganTimestamp) * 1000.0)

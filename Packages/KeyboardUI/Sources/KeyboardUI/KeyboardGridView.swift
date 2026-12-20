@@ -16,6 +16,7 @@ final class KeyboardGridView: UIView {
     private let controller: KeyboardController
     private let feedback: KeyboardFeedbackGenerator
     private var touchController: KeyboardTouchController!
+    private let touchRecognizer = KeyboardTouchGestureRecognizer()
     weak var overlayDelegate: (any KeyboardGridOverlayDelegate)?
     weak var touchProbe: TouchProbeGestureRecognizer?
 
@@ -50,6 +51,24 @@ final class KeyboardGridView: UIView {
             traceRecorder: traceRecorder,
             delegate: self
         )
+
+        touchRecognizer.onTouchesBegan = { [weak self] touches, event in
+            guard let self else { return }
+            self.touchController.touchesBegan(touches, with: event, in: self)
+        }
+        touchRecognizer.onTouchesMoved = { [weak self] touches, event in
+            guard let self else { return }
+            self.touchController.touchesMoved(touches, with: event, in: self)
+        }
+        touchRecognizer.onTouchesEnded = { [weak self] touches, event in
+            guard let self else { return }
+            self.touchController.touchesEnded(touches, with: event, in: self)
+        }
+        touchRecognizer.onTouchesCancelled = { [weak self] touches, event in
+            guard let self else { return }
+            self.touchController.touchesCancelled(touches, with: event, in: self)
+        }
+        addGestureRecognizer(touchRecognizer)
     }
 
     @available(*, unavailable)
@@ -101,25 +120,8 @@ final class KeyboardGridView: UIView {
     }
 
     func cancelActiveTouches() {
+        touchRecognizer.cancelTracking()
         touchController.cancelAllTouches()
-    }
-
-    // MARK: - Multi-Touch Entry
-
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        touchController.touchesBegan(touches, with: event, in: self)
-    }
-
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        touchController.touchesMoved(touches, with: event, in: self)
-    }
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        touchController.touchesEnded(touches, with: event, in: self)
-    }
-
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        touchController.touchesCancelled(touches, with: event, in: self)
     }
 
     // MARK: - Pool Management
