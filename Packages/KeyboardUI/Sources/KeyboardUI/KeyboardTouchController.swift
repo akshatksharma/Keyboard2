@@ -32,13 +32,15 @@ final class KeyboardTouchController {
     private final class ActiveTouch {
         var attributes: KeyboardKeyLayoutAttributes
         let startPoint: CGPoint
+        let startTimestamp: TimeInterval
         var mode: Mode = .normal
         var consumedAsModifier: Bool = false
         var longPressTask: Task<Void, Never>?
 
-        init(attributes: KeyboardKeyLayoutAttributes, startPoint: CGPoint) {
+        init(attributes: KeyboardKeyLayoutAttributes, startPoint: CGPoint, startTimestamp: TimeInterval) {
             self.attributes = attributes
             self.startPoint = startPoint
+            self.startTimestamp = startTimestamp
         }
     }
 
@@ -90,6 +92,9 @@ final class KeyboardTouchController {
     }
 
     func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?, in view: UIView) {
+        let signpost = KeyboardSignpost.signposter.beginInterval("TouchDown")
+        defer { KeyboardSignpost.signposter.endInterval("TouchDown", signpost) }
+
         // Sort by hardware timestamp so two thumbs landing in the same 120Hz frame preserve order.
         let sortedTouches = touches.sorted { $0.timestamp < $1.timestamp }
         let nowWall = CACurrentMediaTime()
@@ -132,7 +137,7 @@ final class KeyboardTouchController {
                 flushPendingTouches(before: hit.key, timestamp: uiTouch.timestamp)
             }
 
-            let active = ActiveTouch(attributes: hit, startPoint: point)
+            let active = ActiveTouch(attributes: hit, startPoint: point, startTimestamp: uiTouch.timestamp)
             activeTouches[id] = active
 
             var parts: [String] = ["active=\(activeTouches.count)"]
@@ -169,9 +174,11 @@ final class KeyboardTouchController {
 
             delegate?.setKeyPressed(hit.key.id, pressed: true)
 
+            let feedbackSignpost = KeyboardSignpost.signposter.beginInterval("Feedback")
             let feedbackStart = CACurrentMediaTime()
             feedback.keyPressed()
             let feedbackMs = (CACurrentMediaTime() - feedbackStart) * 1000.0
+            KeyboardSignpost.signposter.endInterval("Feedback", feedbackSignpost)
             traceRecorder.recordLatency(
                 category: .feedback,
                 durationMs: feedbackMs,
@@ -316,6 +323,9 @@ final class KeyboardTouchController {
     }
 
     func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?, in view: UIView) {
+        let signpost = KeyboardSignpost.signposter.beginInterval("TouchUp")
+        defer { KeyboardSignpost.signposter.endInterval("TouchUp", signpost) }
+
         let sortedTouches = touches.sorted { $0.timestamp < $1.timestamp }
         let nowWall = CACurrentMediaTime()
         let allCount = event?.allTouches?.count ?? touches.count
@@ -353,6 +363,7 @@ final class KeyboardTouchController {
                 continue
             }
 
+            traceRecorder.recordDwell(max(0, (uiTouch.timestamp - active.startTimestamp) * 1000.0))
             active.longPressTask?.cancel()
             delegate?.setKeyPressed(active.attributes.key.id, pressed: false)
 
@@ -498,9 +509,11 @@ final class KeyboardTouchController {
     // MARK: - Private Helpers
 
     private func commitTimed(_ key: KeyboardKey, overrideText: String? = nil, timestamp: TimeInterval) {
+        let signpost = KeyboardSignpost.signposter.beginInterval("Commit")
         let start = CACurrentMediaTime()
         controller.commit(key, overrideText: overrideText)
         let durationMs = (CACurrentMediaTime() - start) * 1000.0
+        KeyboardSignpost.signposter.endInterval("Commit", signpost)
         traceRecorder.recordLatency(
             category: .commit,
             durationMs: durationMs,
@@ -563,6 +576,7 @@ final class KeyboardTouchController {
         toCommit.sort { traceRecorder.touchNumber(for: $0.0) < traceRecorder.touchNumber(for: $1.0) }
 
         for (id, active) in toCommit {
+            traceRecorder.recordDwell(max(0, (timestamp - active.startTimestamp) * 1000.0))
             active.longPressTask?.cancel()
             activeTouches.removeValue(forKey: id)
             flushedTouchIDs.insert(id)

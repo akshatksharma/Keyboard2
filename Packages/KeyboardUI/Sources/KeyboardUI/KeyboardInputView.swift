@@ -16,7 +16,8 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
     private let glassBackdropView: UIVisualEffectView
     private let accessoryBar: KeyboardAccessoryBar
     private let gridView: KeyboardGridView
-    private let touchProbe: TouchProbeGestureRecognizer
+    private let hitchMonitor: MainThreadHitchMonitor
+    private var touchProbe: TouchProbeGestureRecognizer!
     private let calloutView = KeyCalloutView()
     private let variantsView = KeyVariantsView()
 
@@ -60,25 +61,28 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
         self.managesOwnHeight = managesOwnHeight
         self.rendersSystemBackdrop = rendersSystemBackdrop
         self.glassBackdropView = UIVisualEffectView(effect: UIGlassEffect())
-        self.accessoryBar = KeyboardAccessoryBar(controller: controller)
+        self.accessoryBar = KeyboardAccessoryBar(controller: controller, traceRecorder: traceRecorder)
         self.gridView = KeyboardGridView(
             controller: controller,
             feedback: feedbackGenerator,
             traceRecorder: traceRecorder
         )
-        self.touchProbe = TouchProbeGestureRecognizer(
-            traceRecorder: traceRecorder,
-            gridCoordinateView: self.gridView
-        )
+        self.hitchMonitor = MainThreadHitchMonitor(traceRecorder: traceRecorder)
 
         super.init(frame: CGRect(x: 0, y: 0, width: 393, height: KeyboardLayoutMetrics.portraitPhone.totalHeight))
         backgroundColor = .clear
         isMultipleTouchEnabled = true
         translatesAutoresizingMaskIntoConstraints = !managesOwnHeight
 
+        let probe = TouchProbeGestureRecognizer(
+            traceRecorder: traceRecorder,
+            keyboardInputView: self,
+            gridCoordinateView: self.gridView
+        )
+        self.touchProbe = probe
         controller.traceRecorder = traceRecorder
-        gridView.touchProbe = touchProbe
-        addGestureRecognizer(touchProbe)
+        gridView.touchProbe = probe
+        probe.attach(to: self)
 
         setupHierarchy()
     }
@@ -88,11 +92,10 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// Re-attaches the passive touch probe to a higher ancestor view (such as UIInputViewController.view)
-    /// so it observes every UITouch entering the extension before any subview hit-testing or view delivery.
+    /// Re-attaches the passive touch probe to a higher ancestor view (such as UIInputViewController.view);
+    /// once moved into a window, didMoveToWindow automatically promotes it to window-level capture.
     public func installRootTouchProbe(on rootView: UIView) {
-        touchProbe.view?.removeGestureRecognizer(touchProbe)
-        rootView.addGestureRecognizer(touchProbe)
+        touchProbe.attach(to: window ?? rootView)
     }
 
     /// Routes empty-slot touches just above the top key row (within 16pt) down into gridView
@@ -204,9 +207,19 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
         }
     }
 
+    public override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil {
+            hitchMonitor.stop()
+            touchProbe.detach()
+        }
+    }
+
     public override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil {
+        if let window {
+            touchProbe.attach(to: window)
+            hitchMonitor.start()
             setNeedsUpdateProperties()
             setNeedsLayout()
         }
@@ -264,6 +277,8 @@ extension KeyboardInputView: KeyboardGridOverlayDelegate {
     }
 
     func gridView(_ gridView: KeyboardGridView, showCalloutText text: String, anchorFrameInGrid: CGRect) {
+        let signpost = KeyboardSignpost.signposter.beginInterval("Callout")
+        let start = CACurrentMediaTime()
         let anchorInSelf = gridView.convert(anchorFrameInGrid, to: self)
         calloutView.show(
             text: text,
@@ -272,6 +287,9 @@ extension KeyboardInputView: KeyboardGridOverlayDelegate {
             theme: controller.theme,
             colorScheme: controller.colorScheme
         )
+        let durationMs = (CACurrentMediaTime() - start) * 1000.0
+        KeyboardSignpost.signposter.endInterval("Callout", signpost)
+        traceRecorder.recordLatency(category: .callout, durationMs: durationMs, timestamp: start, detail: "show")
     }
 
     func gridViewHideCallout(_ gridView: KeyboardGridView) {

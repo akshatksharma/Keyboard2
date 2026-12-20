@@ -8,15 +8,18 @@ public struct KeyboardInputViewRepresentable: UIViewRepresentable {
     public let controller: KeyboardController
     public let traceRecorder: TouchTraceRecorder
     public let onDictationTap: (() -> Void)?
+    public let onInputViewReady: ((KeyboardInputView) -> Void)?
 
     public init(
         controller: KeyboardController,
         traceRecorder: TouchTraceRecorder = TouchTraceRecorder(),
-        onDictationTap: (() -> Void)? = nil
+        onDictationTap: (() -> Void)? = nil,
+        onInputViewReady: ((KeyboardInputView) -> Void)? = nil
     ) {
         self.controller = controller
         self.traceRecorder = traceRecorder
         self.onDictationTap = onDictationTap
+        self.onInputViewReady = onInputViewReady
     }
 
     public func makeUIView(context: Context) -> KeyboardInputView {
@@ -27,6 +30,7 @@ public struct KeyboardInputViewRepresentable: UIViewRepresentable {
             rendersSystemBackdrop: true
         )
         inputView.onDictationButtonTap = onDictationTap
+        onInputViewReady?(inputView)
         return inputView
     }
 

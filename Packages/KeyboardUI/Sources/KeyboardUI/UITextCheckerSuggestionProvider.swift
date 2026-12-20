@@ -27,6 +27,7 @@ public final class UITextCheckerSuggestionProvider: TextSuggestionProviding {
         contextBefore: String
     ) async -> [TextSuggestion] {
         guard !prefix.isEmpty else { return [] }
+        let signpost = KeyboardSignpost.signposter.beginInterval("TextChecker")
         let start = CACurrentMediaTime()
 
         var candidates: [TextSuggestion] = []
@@ -51,6 +52,7 @@ public final class UITextCheckerSuggestionProvider: TextSuggestionProviding {
         let fullRange = NSRange(location: 0, length: nsPrefix.length)
 
         // 2. Check spelling; if misspelled, surface top guess as primary autocorrect candidate.
+        let t0 = CACurrentMediaTime()
         let misspelled = textChecker.rangeOfMisspelledWord(
             in: prefix,
             range: fullRange,
@@ -58,14 +60,21 @@ public final class UITextCheckerSuggestionProvider: TextSuggestionProviding {
             wrap: false,
             language: language
         )
-        if misspelled.location != NSNotFound,
-           let guesses = textChecker.guesses(forWordRange: misspelled, in: prefix, language: language) {
-            for (index, guess) in guesses.prefix(2).enumerated() {
-                appendCandidate(matchCase(of: guess, to: prefix), isAutocorrect: index == 0)
+        let misspelledMs = (CACurrentMediaTime() - t0) * 1000.0
+
+        var guessesMs: Double = 0
+        if misspelled.location != NSNotFound {
+            let t1 = CACurrentMediaTime()
+            if let guesses = textChecker.guesses(forWordRange: misspelled, in: prefix, language: language) {
+                for (index, guess) in guesses.prefix(2).enumerated() {
+                    appendCandidate(matchCase(of: guess, to: prefix), isAutocorrect: index == 0)
+                }
             }
+            guessesMs = (CACurrentMediaTime() - t1) * 1000.0
         }
 
         // 3. Word completions for partial prefix.
+        let t2 = CACurrentMediaTime()
         if let completions = textChecker.completions(
             forPartialWordRange: fullRange,
             in: prefix,
@@ -75,6 +84,7 @@ public final class UITextCheckerSuggestionProvider: TextSuggestionProviding {
                 appendCandidate(matchCase(of: completion, to: prefix))
             }
         }
+        let completionsMs = (CACurrentMediaTime() - t2) * 1000.0
 
         // 4. Prefix match from Contacts / UILexicon if slots remain.
         if candidates.count < 3 {
@@ -84,7 +94,15 @@ public final class UITextCheckerSuggestionProvider: TextSuggestionProviding {
         }
 
         let durationMs = (CACurrentMediaTime() - start) * 1000.0
-        onQueryMeasured?(durationMs, start, prefix)
+        KeyboardSignpost.signposter.endInterval("TextChecker", signpost)
+        let breakdown = String(
+            format: "%@ (m=%.1f g=%.1f c=%.1f)",
+            prefix,
+            misspelledMs,
+            guessesMs,
+            completionsMs
+        )
+        onQueryMeasured?(durationMs, start, breakdown)
 
         return candidates
     }

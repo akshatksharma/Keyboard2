@@ -1,4 +1,5 @@
 import KeyboardCore
+import QuartzCore
 import UIKit
 
 /// Top ~40pt strip hosting predictive suggestions, a reserved dictation slot,
@@ -6,6 +7,7 @@ import UIKit
 /// so slight upward overshoot on the top letter row never drops a keystroke.
 final class KeyboardAccessoryBar: UIView {
     private let controller: KeyboardController
+    private weak var traceRecorder: TouchTraceRecorder?
     private var slotButtons: [UIButton] = []
     private var dividers: [UIView] = []
     private let bottomSeparator = UIView()
@@ -24,8 +26,9 @@ final class KeyboardAccessoryBar: UIView {
         didSet { updateDebugButtonVisibility() }
     }
 
-    init(controller: KeyboardController) {
+    init(controller: KeyboardController, traceRecorder: TouchTraceRecorder? = nil) {
         self.controller = controller
+        self.traceRecorder = traceRecorder
         super.init(frame: .zero)
 
         for index in 0..<3 {
@@ -111,6 +114,8 @@ final class KeyboardAccessoryBar: UIView {
 
     override func updateProperties() {
         super.updateProperties()
+        let signpost = KeyboardSignpost.signposter.beginInterval("BarUpdateProperties")
+        let start = CACurrentMediaTime()
 
         // iOS 26 Observation automatically tracks ONLY suggestions, theme, and colorScheme here.
         let suggestions = controller.suggestions
@@ -144,6 +149,10 @@ final class KeyboardAccessoryBar: UIView {
                 button.backgroundColor = .clear
             }
         }
+
+        let durationMs = (CACurrentMediaTime() - start) * 1000.0
+        KeyboardSignpost.signposter.endInterval("BarUpdateProperties", signpost)
+        traceRecorder?.recordLatency(category: .barProps, durationMs: durationMs, timestamp: start)
     }
 
     override func layoutSubviews() {

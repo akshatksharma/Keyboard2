@@ -1,4 +1,5 @@
 import KeyboardCore
+import QuartzCore
 import UIKit
 
 @MainActor
@@ -15,6 +16,7 @@ protocol KeyboardGridOverlayDelegate: AnyObject {
 final class KeyboardGridView: UIView {
     private let controller: KeyboardController
     private let feedback: KeyboardFeedbackGenerator
+    private let traceRecorder: TouchTraceRecorder
     private var touchController: KeyboardTouchController!
     private let touchRecognizer = KeyboardTouchGestureRecognizer()
     weak var overlayDelegate: (any KeyboardGridOverlayDelegate)?
@@ -43,6 +45,7 @@ final class KeyboardGridView: UIView {
     ) {
         self.controller = controller
         self.feedback = feedback
+        self.traceRecorder = traceRecorder
         super.init(frame: .zero)
         isMultipleTouchEnabled = true
         touchController = KeyboardTouchController(
@@ -93,6 +96,9 @@ final class KeyboardGridView: UIView {
             return
         }
 
+        let signpost = KeyboardSignpost.signposter.beginInterval("GridLayout")
+        let start = CACurrentMediaTime()
+
         lastLayout = layout
         lastLaidOutBounds = bounds
 
@@ -110,13 +116,22 @@ final class KeyboardGridView: UIView {
 
         // Ensure newly bound keys immediately receive current visual styling.
         applyCurrentRenderContext()
+
+        let durationMs = (CACurrentMediaTime() - start) * 1000.0
+        KeyboardSignpost.signposter.endInterval("GridLayout", signpost)
+        traceRecorder.recordLatency(category: .gridLayout, durationMs: durationMs, timestamp: start)
     }
 
     override func updateProperties() {
         super.updateProperties()
         // Visual state ONLY: shiftState, returnKeyType, theme, colorScheme, isTrackpadActive.
         // Changing these updates labels/colors with ZERO layout pass on KeyboardGridView.
+        let signpost = KeyboardSignpost.signposter.beginInterval("GridUpdateProperties")
+        let start = CACurrentMediaTime()
         applyCurrentRenderContext()
+        let durationMs = (CACurrentMediaTime() - start) * 1000.0
+        KeyboardSignpost.signposter.endInterval("GridUpdateProperties", signpost)
+        traceRecorder.recordLatency(category: .gridProps, durationMs: durationMs, timestamp: start)
     }
 
     func cancelActiveTouches() {

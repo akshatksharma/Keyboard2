@@ -2,8 +2,9 @@ import CoreGraphics
 import Foundation
 
 /// Lightweight ring-buffer recorder for diagnosing multi-touch typing behavior
-/// across the full touch pipeline (root gesture probe, hitTest, grid touches,
-/// main-thread stalls, and host proxy output verification).
+/// across the full stack (window touch probe, hitTest, grid touches,
+/// CADisplayLink frame hitches, UI layout/updateProperties/callout, UITextChecker,
+/// and host proxy output verification).
 @MainActor
 public final class TouchTraceRecorder {
     public enum EventKind: String, Sendable {
@@ -18,6 +19,7 @@ public final class TouchTraceRecorder {
         case probeOnly = "PROBE_ONLY"
         case hitOther = "HIT_OTHER"
         case stall = "STALL"
+        case hitch = "HITCH"
         case orphanUp = "ORPHAN_UP"
         case ghostTouch = "GHOST"
     }
@@ -27,6 +29,10 @@ public final class TouchTraceRecorder {
         case commit = "commit"
         case syncHost = "syncHost"
         case textChecker = "textChecker"
+        case gridLayout = "gridLayout"
+        case gridProps = "gridProps"
+        case barProps = "barProps"
+        case callout = "callout"
     }
 
     public enum HostCallbackKind: String, Sendable {
@@ -69,6 +75,7 @@ public final class TouchTraceRecorder {
         public var probeOnly: Int = 0
         public var hitOther: Int = 0
         public var stalls: Int = 0
+        public var hitches: Int = 0
         public var orphanUps: Int = 0
         public var ghostTouches: Int = 0
 
@@ -78,6 +85,19 @@ public final class TouchTraceRecorder {
         public var maxCommitMs: Double = 0
         public var maxSyncHostMs: Double = 0
         public var maxTextCheckerMs: Double = 0
+
+        public var maxFrameMs: Double = 0
+        public var totalHitchMs: Double = 0
+        public var refreshHz: Int = 0
+
+        public var gridLayoutCount: Int = 0
+        public var maxGridLayoutMs: Double = 0
+        public var gridPropsCount: Int = 0
+        public var maxGridPropsMs: Double = 0
+        public var barPropsCount: Int = 0
+        public var maxBarPropsMs: Double = 0
+        public var calloutCount: Int = 0
+        public var maxCalloutMs: Double = 0
 
         public var textDidChangeCount: Int = 0
         public var selectionDidChangeCount: Int = 0
@@ -97,6 +117,8 @@ public final class TouchTraceRecorder {
     private var sessionOriginTimestamp: TimeInterval?
     private var nextTouchNumber: Int = 1
     private var touchNumbers: [ObjectIdentifier: Int] = [:]
+    private var lagSamplesMs: [Double] = []
+    private var dwellSamplesMs: [Double] = []
 
     public init(maxEntries: Int = 600) {
         self.maxEntries = maxEntries
@@ -121,12 +143,51 @@ public final class TouchTraceRecorder {
         if lagMs > summary.maxLagMs {
             summary.maxLagMs = lagMs
         }
+        lagSamplesMs.append(lagMs)
+        if lagSamplesMs.count > 1000 {
+            lagSamplesMs.removeFirst(lagSamplesMs.count - 1000)
+        }
+    }
+
+    public func recordDwell(_ dwellMs: Double) {
+        guard isEnabled, dwellMs >= 0 else { return }
+        dwellSamplesMs.append(dwellMs)
+        if dwellSamplesMs.count > 1000 {
+            dwellSamplesMs.removeFirst(dwellSamplesMs.count - 1000)
+        }
     }
 
     public func recordGateDelay(_ delayMs: Double) {
         guard isEnabled else { return }
         if delayMs > summary.maxGateDelayMs {
             summary.maxGateDelayMs = delayMs
+        }
+    }
+
+    public func recordFrameSample(
+        frameMs: Double,
+        targetFrameMs: Double,
+        timestamp: TimeInterval
+    ) {
+        guard isEnabled else { return }
+        if targetFrameMs > 0 {
+            summary.refreshHz = Int((1000.0 / targetFrameMs).rounded())
+        }
+        if frameMs > summary.maxFrameMs {
+            summary.maxFrameMs = frameMs
+        }
+        let hitchThresholdMs = max(16.7, targetFrameMs * 1.6)
+        if frameMs >= hitchThresholdMs {
+            let excessMs = max(0, frameMs - targetFrameMs)
+            summary.totalHitchMs += excessMs
+            let droppedFrames = targetFrameMs > 0 ? max(1, Int((frameMs / targetFrameMs).rounded()) - 1) : 1
+            record(
+                kind: .hitch,
+                touchID: nil,
+                timestamp: timestamp,
+                point: .zero,
+                detail: String(format: "dt=%.1fms dropped=%d", frameMs, droppedFrames)
+            )
         }
     }
 
@@ -157,6 +218,18 @@ public final class TouchTraceRecorder {
             if durationMs > summary.maxSyncHostMs { summary.maxSyncHostMs = durationMs }
         case .textChecker:
             if durationMs > summary.maxTextCheckerMs { summary.maxTextCheckerMs = durationMs }
+        case .gridLayout:
+            summary.gridLayoutCount += 1
+            if durationMs > summary.maxGridLayoutMs { summary.maxGridLayoutMs = durationMs }
+        case .gridProps:
+            summary.gridPropsCount += 1
+            if durationMs > summary.maxGridPropsMs { summary.maxGridPropsMs = durationMs }
+        case .barProps:
+            summary.barPropsCount += 1
+            if durationMs > summary.maxBarPropsMs { summary.maxBarPropsMs = durationMs }
+        case .callout:
+            summary.calloutCount += 1
+            if durationMs > summary.maxCalloutMs { summary.maxCalloutMs = durationMs }
         }
 
         if durationMs >= stallThresholdMs {
@@ -233,6 +306,7 @@ public final class TouchTraceRecorder {
         case .probeOnly: summary.probeOnly += 1
         case .hitOther: summary.hitOther += 1
         case .stall: summary.stalls += 1
+        case .hitch: summary.hitches += 1
         case .orphanUp: summary.orphanUps += 1
         case .ghostTouch: summary.ghostTouches += 1
         case .up, .mode, .planeSwitch: break
@@ -251,6 +325,8 @@ public final class TouchTraceRecorder {
         sessionOriginTimestamp = nil
         nextTouchNumber = 1
         touchNumbers.removeAll(keepingCapacity: true)
+        lagSamplesMs.removeAll(keepingCapacity: true)
+        dwellSamplesMs.removeAll(keepingCapacity: true)
         onUpdate?(summary)
     }
 
@@ -275,21 +351,52 @@ public final class TouchTraceRecorder {
             )
         )
         lines.append(
-            "# summary: downs=\(summary.totalDowns) commits=\(summary.commits) rollovers=\(summary.rollovers) slides=\(summary.slides) misses=\(summary.misses) cancels=\(summary.cancels) probeOnly=\(summary.probeOnly) hitOther=\(summary.hitOther) stalls=\(summary.stalls) orphanUps=\(summary.orphanUps) ghosts=\(summary.ghostTouches)"
+            "# summary: downs=\(summary.totalDowns) commits=\(summary.commits) rollovers=\(summary.rollovers) slides=\(summary.slides) misses=\(summary.misses) cancels=\(summary.cancels) probeOnly=\(summary.probeOnly) hitOther=\(summary.hitOther) stalls=\(summary.stalls) hitches=\(summary.hitches) orphanUps=\(summary.orphanUps) ghosts=\(summary.ghostTouches)"
         )
         lines.append(
             String(
-                format: "# perf: maxLag=%.1fms maxGate=%.1fms maxFeedback=%.1fms maxCommit=%.1fms maxSync=%.1fms maxChecker=%.1fms textDidChange=%d selDidChange=%d",
+                format: "# perf: maxLag=%.1fms maxGate=%.1fms maxFeedback=%.1fms maxCommit=%.1fms maxSync=%.1fms maxChecker=%.1fms maxFrame=%.1fms totalHitch=%.1fms hz=%d textDidChange=%d selDidChange=%d",
                 summary.maxLagMs,
                 summary.maxGateDelayMs,
                 summary.maxFeedbackMs,
                 summary.maxCommitMs,
                 summary.maxSyncHostMs,
                 summary.maxTextCheckerMs,
+                summary.maxFrameMs,
+                summary.totalHitchMs,
+                summary.refreshHz,
                 summary.textDidChangeCount,
                 summary.selectionDidChangeCount
             )
         )
+        lines.append(
+            String(
+                format: "# ui_perf: gridLayout=%dx(max=%.1fms) gridProps=%dx(max=%.1fms) barProps=%dx(max=%.1fms) callout=%dx(max=%.1fms)",
+                summary.gridLayoutCount,
+                summary.maxGridLayoutMs,
+                summary.gridPropsCount,
+                summary.maxGridPropsMs,
+                summary.barPropsCount,
+                summary.maxBarPropsMs,
+                summary.calloutCount,
+                summary.maxCalloutMs
+            )
+        )
+        if !lagSamplesMs.isEmpty || !dwellSamplesMs.isEmpty {
+            let sortedLag = lagSamplesMs.sorted()
+            let sortedDwell = dwellSamplesMs.sorted()
+            lines.append(
+                String(
+                    format: "# touch_stats: lag_p50=%.1fms lag_p95=%.1fms lag_max=%.1fms dwell_min=%.1fms dwell_p50=%.1fms dwell_max=%.1fms",
+                    percentile(sortedLag, 0.50),
+                    percentile(sortedLag, 0.95),
+                    sortedLag.last ?? 0,
+                    sortedDwell.first ?? 0,
+                    percentile(sortedDwell, 0.50),
+                    sortedDwell.last ?? 0
+                )
+            )
+        }
         if let viewMultiTouchSummary, !viewMultiTouchSummary.isEmpty {
             lines.append("# views: \(viewMultiTouchSummary)")
         }
@@ -314,6 +421,12 @@ public final class TouchTraceRecorder {
         }
 
         return lines.joined(separator: "\n")
+    }
+
+    private func percentile(_ sorted: [Double], _ p: Double) -> Double {
+        guard !sorted.isEmpty else { return 0 }
+        let idx = min(sorted.count - 1, max(0, Int((Double(sorted.count - 1) * p).rounded())))
+        return sorted[idx]
     }
 
     private func escapeForHeader(_ text: String) -> String {

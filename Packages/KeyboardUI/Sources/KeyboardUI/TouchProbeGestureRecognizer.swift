@@ -3,8 +3,9 @@ import QuartzCore
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// Purely passive root-level gesture recognizer that observes every UITouch
-/// entering our view hierarchy BEFORE UIView.touchesBegan delivery.
+/// Purely passive window-level gesture recognizer that observes every UITouch
+/// entering our window (both inside KeyboardInputView and in the surrounding
+/// bottom chin / top margin) BEFORE UIView.touchesBegan delivery.
 /// Never delays, cancels, or blocks any touch or sibling recognizer.
 @MainActor
 final class TouchProbeGestureRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate {
@@ -18,12 +19,22 @@ final class TouchProbeGestureRecognizer: UIGestureRecognizer, UIGestureRecognize
     }
 
     private let traceRecorder: TouchTraceRecorder
+    private weak var keyboardInputView: UIView?
     private weak var gridCoordinateView: UIView?
     private var tracked: [ObjectIdentifier: TrackedProbeTouch] = [:]
     private var deliveredToGridIDs: Set<ObjectIdentifier> = []
 
-    init(traceRecorder: TouchTraceRecorder, gridCoordinateView: UIView) {
+    /// Vertical margin above/below KeyboardInputView to still capture misses (e.g., bottom chin below spacebar)
+    /// while ignoring unrelated controls at the top of the screen in Live Preview.
+    private let captureVerticalMargin: CGFloat = 64
+
+    init(
+        traceRecorder: TouchTraceRecorder,
+        keyboardInputView: UIView,
+        gridCoordinateView: UIView
+    ) {
         self.traceRecorder = traceRecorder
+        self.keyboardInputView = keyboardInputView
         self.gridCoordinateView = gridCoordinateView
         super.init(target: nil, action: nil)
 
@@ -32,6 +43,18 @@ final class TouchProbeGestureRecognizer: UIGestureRecognizer, UIGestureRecognize
         delaysTouchesEnded = false
         requiresExclusiveTouchType = false
         delegate = self
+    }
+
+    func attach(to targetView: UIView) {
+        if view === targetView { return }
+        view?.removeGestureRecognizer(self)
+        targetView.addGestureRecognizer(self)
+    }
+
+    func detach() {
+        view?.removeGestureRecognizer(self)
+        tracked.removeAll(keepingCapacity: true)
+        deliveredToGridIDs.removeAll(keepingCapacity: true)
     }
 
     /// Called by KeyboardGridView's touch handler to confirm delivery and measure any
@@ -157,32 +180,66 @@ final class TouchProbeGestureRecognizer: UIGestureRecognizer, UIGestureRecognize
             let wasDelivered = deliveredToGridIDs.remove(id) != nil
             guard let entry = tracked.removeValue(forKey: id) else { continue }
 
-            if !entry.deliveredToGrid && !wasDelivered {
-                let point = gridCoordinateView.map { uiTouch.location(in: $0) } ?? uiTouch.location(in: view)
-                let dwellMs = max(0, (uiTouch.timestamp - entry.beganTimestamp) * 1000.0)
-                let lagMs = max(0, (entry.probeWallTime - entry.beganTimestamp) * 1000.0)
-                let detail = String(
-                    format: "view=%@ end=%@ dwell=%.1fms lag=%.1fms r=%.1f all=%d",
-                    entry.hitViewDescription,
-                    endKind,
-                    dwellMs,
-                    lagMs,
-                    entry.majorRadius,
-                    entry.allTouchesCount
-                )
-                traceRecorder.record(
-                    kind: .probeOnly,
-                    touchID: id,
-                    timestamp: entry.beganTimestamp,
-                    point: point,
-                    detail: detail
-                )
-                traceRecorder.releaseTouchNumber(for: id)
+            guard !entry.deliveredToGrid && !wasDelivered else { continue }
+
+            // Ignore touches far outside the keyboard area (e.g., top navigation/buttons in Live Preview).
+            if let inputView = keyboardInputView {
+                let pointInInput = uiTouch.location(in: inputView)
+                let captureRect = inputView.bounds.insetBy(dx: -24, dy: -captureVerticalMargin)
+                guard captureRect.contains(pointInInput) else {
+                    traceRecorder.releaseTouchNumber(for: id)
+                    continue
+                }
             }
+
+            let point = gridCoordinateView.map { uiTouch.location(in: $0) } ?? uiTouch.location(in: view)
+            let zone = classifyZone(pointInGrid: point)
+            let dwellMs = max(0, (uiTouch.timestamp - entry.beganTimestamp) * 1000.0)
+            let lagMs = max(0, (entry.probeWallTime - entry.beganTimestamp) * 1000.0)
+            let detail = String(
+                format: "zone=%@ view=%@ end=%@ dwell=%.1fms lag=%.1fms r=%.1f all=%d",
+                zone,
+                entry.hitViewDescription,
+                endKind,
+                dwellMs,
+                lagMs,
+                entry.majorRadius,
+                entry.allTouchesCount
+            )
+            traceRecorder.record(
+                kind: .probeOnly,
+                touchID: id,
+                timestamp: entry.beganTimestamp,
+                point: point,
+                detail: detail
+            )
+            traceRecorder.releaseTouchNumber(for: id)
         }
 
         if tracked.isEmpty {
             state = .failed
         }
+    }
+
+    private func classifyZone(pointInGrid: CGPoint) -> String {
+        guard let grid = gridCoordinateView else { return "unknown" }
+        let gridBounds = grid.bounds
+        if pointInGrid.y > gridBounds.maxY {
+            return String(format: "below_grid(+%.0fpt)", pointInGrid.y - gridBounds.maxY)
+        }
+        if pointInGrid.y < 0 {
+            if let inputView = keyboardInputView {
+                let accessoryHeight = grid.frame.minY - inputView.bounds.minY
+                if -pointInGrid.y <= accessoryHeight {
+                    return "accessory_bar"
+                }
+                return String(format: "above_bar(-%.0fpt)", -pointInGrid.y - accessoryHeight)
+            }
+            return String(format: "above_grid(%.0fpt)", pointInGrid.y)
+        }
+        if pointInGrid.x < 0 || pointInGrid.x > gridBounds.maxX {
+            return "side_margin"
+        }
+        return "inside_grid"
     }
 }

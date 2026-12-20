@@ -79,8 +79,10 @@ private struct LivePreviewView: View {
     @State private var previewBufferText = ""
     @State private var selectedTheme: KeyboardTheme = .system
     @State private var selectedFieldType: KeyboardFieldType = .default
+    @State private var suggestionsEnabled: Bool = true
     @State private var controller: KeyboardController?
     @State private var mockProxy: MockTextDocumentProxy?
+    @State private var inputViewRef: KeyboardInputView?
     @State private var traceRecorder = TouchTraceRecorder()
     @State private var traceSummary = TouchTraceRecorder.Summary()
     @State private var copiedFeedback = false
@@ -110,14 +112,13 @@ private struct LivePreviewView: View {
                 VStack(spacing: 6) {
                     HStack(spacing: 8) {
                         Text("Down: \(traceSummary.totalDowns)")
-                        Text("Commit: \(traceSummary.commits)")
                         Text("Roll: \(traceSummary.rollovers)")
                         Text("Probe: \(traceSummary.probeOnly)")
                             .foregroundStyle(traceSummary.probeOnly > 0 ? .purple : .secondary)
                         Text("Stall: \(traceSummary.stalls)")
                             .foregroundStyle(traceSummary.stalls > 0 ? .orange : .secondary)
-                        Text("Cancel: \(traceSummary.cancels)")
-                            .foregroundStyle(traceSummary.cancels > 0 ? .red : .secondary)
+                        Text("Hitch: \(traceSummary.hitches)")
+                            .foregroundStyle(traceSummary.hitches > 0 ? .red : .secondary)
                     }
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
@@ -173,12 +174,21 @@ private struct LivePreviewView: View {
                 }
                 .padding(.horizontal)
 
+                Toggle("UITextChecker Suggestions (A/B test)", isOn: $suggestionsEnabled)
+                    .font(.caption)
+                    .padding(.horizontal)
+
                 Spacer(minLength: 4)
 
                 if let controller {
                     KeyboardInputViewRepresentable(
                         controller: controller,
-                        traceRecorder: traceRecorder
+                        traceRecorder: traceRecorder,
+                        onInputViewReady: { inputView in
+                            Task { @MainActor in
+                                inputViewRef = inputView
+                            }
+                        }
                     )
                     .frame(height: KeyboardLayoutMetrics.portraitPhone.totalHeight)
                 }
@@ -194,6 +204,10 @@ private struct LivePreviewView: View {
                 mockProxy?.traits.keyboardType = newType
                 controller?.syncHostContext()
             }
+            .onChange(of: suggestionsEnabled) { _, enabled in
+                mockProxy?.traits.autocorrectionEnabled = enabled
+                controller?.syncHostContext()
+            }
             .onChange(of: systemColorScheme) { _, newScheme in
                 let mapped: KeyboardColorScheme = (newScheme == .dark) ? .dark : .light
                 mockProxy?.traits.colorScheme = mapped
@@ -203,6 +217,12 @@ private struct LivePreviewView: View {
     }
 
     private func currentTraceReport() -> String {
+        if let inputViewRef {
+            return inputViewRef.formattedTraceReport(
+                hasFullAccess: nil,
+                hostContextTail: previewBufferText
+            )
+        }
         let plane = controller?.plane ?? .alphabetic
         return traceRecorder.formattedReport(
             gridSize: CGSize(width: 393, height: KeyboardLayoutMetrics.portraitPhone.gridHeight),
@@ -224,7 +244,11 @@ private struct LivePreviewView: View {
 
         let scheme: KeyboardColorScheme = (systemColorScheme == .dark) ? .dark : .light
         let proxy = MockTextDocumentProxy(
-            traits: TextInputTraits(keyboardType: selectedFieldType, colorScheme: scheme)
+            traits: TextInputTraits(
+                keyboardType: selectedFieldType,
+                autocorrectionEnabled: suggestionsEnabled,
+                colorScheme: scheme
+            )
         )
         proxy.onChange = { text in
             previewBufferText = text
