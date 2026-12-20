@@ -48,6 +48,8 @@ public final class TouchTraceRecorder {
         public var slides: Int = 0
         public var misses: Int = 0
         public var cancels: Int = 0
+
+        public init() {}
     }
 
     public var isEnabled: Bool = true
