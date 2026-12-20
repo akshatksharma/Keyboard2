@@ -48,7 +48,7 @@ final class KeyVariantsView: UIView {
 
         let palette = theme.palette(for: colorScheme)
         backgroundColor = palette.calloutBackground.uiColor
-        layer.borderColor = palette.calloutBorder.uiColor
+        layer.borderColor = palette.calloutBorder.uiColor.cgColor
         normalTextColor = palette.calloutForeground.uiColor
         highlightColor = palette.primaryActionKey.background.uiColor
         selectedTextColor = palette.primaryActionKey.foreground.uiColor

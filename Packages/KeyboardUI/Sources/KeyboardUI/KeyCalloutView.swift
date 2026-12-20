@@ -43,7 +43,7 @@ final class KeyCalloutView: UIView {
     ) {
         let palette = theme.palette(for: colorScheme)
         backgroundColor = palette.calloutBackground.uiColor
-        layer.borderColor = palette.calloutBorder.uiColor
+        layer.borderColor = palette.calloutBorder.uiColor.cgColor
         label.textColor = palette.calloutForeground.uiColor
         label.text = text
 
