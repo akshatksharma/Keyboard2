@@ -29,6 +29,7 @@ final class KeyboardViewController: UIInputViewController {
 
         // Mount inside UIInputViewController's system-managed view rather than replacing self.inputView
         // in viewDidLoad, so UIKit sizes the width to the host keyboard container and respects our height constraint.
+        view.backgroundColor = .clear
         view.addSubview(keyboardInputView)
         NSLayoutConstraint.activate([
             keyboardInputView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -36,6 +37,10 @@ final class KeyboardViewController: UIInputViewController {
             keyboardInputView.topAnchor.constraint(equalTo: view.topAnchor),
             keyboardInputView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+
+        // Tell iOS this keyboard provides its own dictation affordance so the system hides
+        // the bottom-right chin dictation microphone button.
+        hasDictationKey = true
 
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
             self.keyboardController.syncHostContext()
@@ -45,6 +50,7 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
 
+        hasDictationKey = true
         keyboardInputView.feedbackGenerator.isEnabled = hasFullAccess
         keyboardController.updateNeedsGlobeKey(needsInputModeSwitchKey)
         keyboardController.updateTheme(themeStore.loadSelectedTheme())
@@ -58,6 +64,11 @@ final class KeyboardViewController: UIInputViewController {
                 self.suggestionProvider.updateLexicon(lexicon)
             }
         }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        hasDictationKey = true
     }
 
     override func viewWillDisappear(_ animated: Bool) {

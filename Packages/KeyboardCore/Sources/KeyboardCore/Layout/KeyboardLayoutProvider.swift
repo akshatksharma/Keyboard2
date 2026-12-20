@@ -98,7 +98,7 @@ public enum KeyboardLayoutProvider {
         needsGlobeKey: Bool
     ) -> [KeyboardKey] {
         var keys: [KeyboardKey] = [
-            planeSwitchKey(target: modeSwitchTarget, label: modeSwitchLabel, width: needsGlobeKey ? 1.25 : 2.2)
+            planeSwitchKey(target: modeSwitchTarget, label: modeSwitchLabel, width: needsGlobeKey ? 1.25 : 1.65)
         ]
 
         if needsGlobeKey {
@@ -140,7 +140,7 @@ public enum KeyboardLayoutProvider {
                 id: KeyID("return"),
                 action: .return,
                 role: .primaryAction,
-                width: .standard(2.4)
+                width: .standard(2.35)
             )
         )
 

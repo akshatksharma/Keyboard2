@@ -145,85 +145,85 @@ public struct KeyboardTheme: Codable, Equatable, Hashable, Identifiable, Sendabl
     public static let system = KeyboardTheme(
         id: "system",
         name: "System",
-        keyCornerRadius: 6.0,
+        keyCornerRadius: 9.0,
         usesLiquidGlassBackdrop: true,
         light: Palette(
-            backdrop: .rgb(209, 212, 217, alpha: 0.85),
-            accessorySeparator: .white(0.0, alpha: 0.12),
+            backdrop: .rgb(225, 228, 232, alpha: 0.72),
+            accessorySeparator: .white(0.0, alpha: 0.0),
             suggestionForeground: .white(0.08),
-            suggestionHighlightBackground: .white(0.0, alpha: 0.08),
+            suggestionHighlightBackground: .white(0.0, alpha: 0.07),
             characterKey: KeyConfiguration(
                 background: .white(1.0),
-                pressedBackground: .rgb(229, 231, 235),
+                pressedBackground: .rgb(224, 227, 232),
                 foreground: .white(0.0),
-                shadow: .white(0.0, alpha: 0.28)
+                shadow: .white(0.0, alpha: 0.14)
             ),
             systemKey: KeyConfiguration(
-                background: .rgb(172, 179, 191),
-                pressedBackground: .white(1.0),
+                background: .white(1.0),
+                pressedBackground: .rgb(224, 227, 232),
                 foreground: .white(0.0),
-                shadow: .white(0.0, alpha: 0.28)
+                shadow: .white(0.0, alpha: 0.14)
             ),
             activeSystemKey: KeyConfiguration(
                 background: .white(1.0),
-                pressedBackground: .rgb(229, 231, 235),
+                pressedBackground: .rgb(224, 227, 232),
                 foreground: .white(0.0),
-                shadow: .white(0.0, alpha: 0.28)
+                shadow: .white(0.0, alpha: 0.14)
             ),
             primaryActionKey: KeyConfiguration(
                 background: .rgb(0, 122, 255),
                 pressedBackground: .rgb(0, 99, 209),
                 foreground: .white(1.0),
-                shadow: .white(0.0, alpha: 0.28)
+                shadow: .white(0.0, alpha: 0.16)
             ),
             spaceKey: KeyConfiguration(
                 background: .white(1.0),
-                pressedBackground: .rgb(229, 231, 235),
+                pressedBackground: .rgb(224, 227, 232),
                 foreground: .white(0.0),
-                shadow: .white(0.0, alpha: 0.28)
+                shadow: .white(0.0, alpha: 0.14)
             ),
             calloutBackground: .white(1.0),
             calloutForeground: .white(0.0),
-            calloutBorder: .white(0.0, alpha: 0.12)
+            calloutBorder: .white(0.0, alpha: 0.10)
         ),
         dark: Palette(
-            backdrop: .rgb(36, 36, 38, alpha: 0.88),
-            accessorySeparator: .white(1.0, alpha: 0.12),
+            backdrop: .rgb(36, 36, 38, alpha: 0.78),
+            accessorySeparator: .white(1.0, alpha: 0.0),
             suggestionForeground: .white(0.95),
             suggestionHighlightBackground: .white(1.0, alpha: 0.12),
             characterKey: KeyConfiguration(
-                background: .white(1.0, alpha: 0.30),
-                pressedBackground: .white(1.0, alpha: 0.48),
+                background: .white(1.0, alpha: 0.25),
+                pressedBackground: .white(1.0, alpha: 0.42),
                 foreground: .white(1.0),
-                shadow: .white(0.0, alpha: 0.45)
+                shadow: .white(0.0, alpha: 0.24)
             ),
             systemKey: KeyConfiguration(
-                background: .white(1.0, alpha: 0.14),
-                pressedBackground: .white(1.0, alpha: 0.30),
+                background: .white(1.0, alpha: 0.25),
+                pressedBackground: .white(1.0, alpha: 0.42),
                 foreground: .white(1.0),
-                shadow: .white(0.0, alpha: 0.45)
+                shadow: .white(0.0, alpha: 0.24)
             ),
             activeSystemKey: KeyConfiguration(
                 background: .white(0.92),
                 pressedBackground: .white(1.0),
                 foreground: .white(0.0),
-                shadow: .white(0.0, alpha: 0.45)
+                shadow: .white(0.0, alpha: 0.24)
             ),
             primaryActionKey: KeyConfiguration(
                 background: .rgb(10, 132, 255),
                 pressedBackground: .rgb(64, 156, 255),
                 foreground: .white(1.0),
-                shadow: .white(0.0, alpha: 0.45)
+                shadow: .white(0.0, alpha: 0.24)
             ),
             spaceKey: KeyConfiguration(
-                background: .white(1.0, alpha: 0.30),
-                pressedBackground: .white(1.0, alpha: 0.48),
+                background: .white(1.0, alpha: 0.25),
+                pressedBackground: .white(1.0, alpha: 0.42),
                 foreground: .white(1.0),
-                shadow: .white(0.0, alpha: 0.45)
+                shadow: .white(0.0, alpha: 0.24)
             ),
             calloutBackground: .rgb(72, 72, 76),
             calloutForeground: .white(1.0),
-            calloutBorder: .white(1.0, alpha: 0.16)
+            calloutBorder: .white(1.0, alpha: 0.14)
         )
     )
 

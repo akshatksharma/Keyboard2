@@ -28,20 +28,24 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
     }
 
     private let managesOwnHeight: Bool
+    private let rendersSystemBackdrop: Bool
 
     public init(
         controller: KeyboardController,
         feedbackGenerator: KeyboardFeedbackGenerator = KeyboardFeedbackGenerator(),
-        managesOwnHeight: Bool = true
+        managesOwnHeight: Bool = true,
+        rendersSystemBackdrop: Bool = false
     ) {
         self.controller = controller
         self.feedbackGenerator = feedbackGenerator
         self.managesOwnHeight = managesOwnHeight
+        self.rendersSystemBackdrop = rendersSystemBackdrop
         self.glassBackdropView = UIVisualEffectView(effect: UIGlassEffect())
         self.accessoryBar = KeyboardAccessoryBar(controller: controller)
         self.gridView = KeyboardGridView(controller: controller, feedback: feedbackGenerator)
 
         super.init(frame: CGRect(x: 0, y: 0, width: 393, height: KeyboardLayoutMetrics.portraitPhone.totalHeight))
+        backgroundColor = .clear
         translatesAutoresizingMaskIntoConstraints = !managesOwnHeight
 
         setupHierarchy()
@@ -95,10 +99,14 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
         let palette = theme.palette(for: controller.colorScheme)
 
         if theme.usesLiquidGlassBackdrop {
-            glassBackdropView.isHidden = false
+            // Inside the system keyboard extension, iOS 26 already provides the seamless
+            // rounded-top Liquid Glass sheet behind our view AND the bottom chin.
+            // Only render our own UIGlassEffect backdrop inside in-app previews.
             solidBackdropView.isHidden = true
-            // Keep a clean tint overlay behind keys without mutating UIGlassEffect to nil.
-            glassBackdropView.contentView.backgroundColor = palette.backdrop.uiColor.withAlphaComponent(0.35)
+            glassBackdropView.isHidden = !rendersSystemBackdrop
+            if rendersSystemBackdrop {
+                glassBackdropView.contentView.backgroundColor = palette.backdrop.uiColor.withAlphaComponent(0.35)
+            }
         } else {
             glassBackdropView.isHidden = true
             solidBackdropView.isHidden = false

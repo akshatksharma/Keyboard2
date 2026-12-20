@@ -97,15 +97,15 @@ public struct KeyboardKey: Equatable, Identifiable, Sendable {
         case let .planeSwitch(_, label):
             label
         case .space:
-            "space"
+            nil
         case .return:
-            returnKey.displayTitle
+            returnKey == .return ? nil : returnKey.displayTitle
         case .shift, .backspace, .globe:
             nil
         }
     }
 
-    public func systemImageName(shift: ShiftState) -> String? {
+    public func systemImageName(shift: ShiftState, returnKey: ReturnKeyKind = .return) -> String? {
         switch action {
         case .shift:
             switch shift {
@@ -117,6 +117,8 @@ public struct KeyboardKey: Equatable, Identifiable, Sendable {
             "delete.left"
         case .globe:
             "globe"
+        case .return:
+            returnKey == .return ? "return" : nil
         default:
             nil
         }

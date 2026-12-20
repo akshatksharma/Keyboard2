@@ -40,13 +40,13 @@ public struct KeyboardLayoutMetrics: Equatable, Sendable {
     }
 
     public static let portraitPhone = KeyboardLayoutMetrics(
-        accessoryBarHeight: 44,
-        rowHeight: 42,
-        rowSpacing: 12,
+        accessoryBarHeight: 40,
+        rowHeight: 45,
+        rowSpacing: 10,
         keySpacing: 6,
-        horizontalInset: 3,
+        horizontalInset: 6,
         topInset: 6,
-        bottomInset: 4
+        bottomInset: 6
     )
 
     public static let landscapePhone = KeyboardLayoutMetrics(

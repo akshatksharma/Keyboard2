@@ -17,7 +17,11 @@ public struct KeyboardInputViewRepresentable: UIViewRepresentable {
     }
 
     public func makeUIView(context: Context) -> KeyboardInputView {
-        let inputView = KeyboardInputView(controller: controller, managesOwnHeight: false)
+        let inputView = KeyboardInputView(
+            controller: controller,
+            managesOwnHeight: false,
+            rendersSystemBackdrop: true
+        )
         inputView.onDictationButtonTap = onDictationTap
         return inputView
     }

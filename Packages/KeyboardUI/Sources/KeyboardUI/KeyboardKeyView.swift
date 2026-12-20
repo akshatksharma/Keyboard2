@@ -24,8 +24,8 @@ final class KeyboardKeyView: UIView {
         isUserInteractionEnabled = false
 
         layer.cornerCurve = .continuous
-        layer.shadowOffset = CGSize(width: 0, height: 1)
-        layer.shadowRadius = 0
+        layer.shadowOffset = CGSize(width: 0, height: 0.75)
+        layer.shadowRadius = 1.5
         layer.shadowOpacity = 1
 
         titleLabel.textAlignment = .center
@@ -87,13 +87,14 @@ final class KeyboardKeyView: UIView {
         let contentAlpha: CGFloat = context.dimLabels ? 0.0 : 1.0
         let foreground = colors.foreground.uiColor
 
-        if let symbolName = key.systemImageName(shift: context.shift) {
+        if let symbolName = key.systemImageName(shift: context.shift, returnKey: context.returnKey) {
             titleLabel.isHidden = true
             iconView.isHidden = false
             iconView.tintColor = foreground
             iconView.alpha = contentAlpha
 
-            let symbolConfig = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
+            let pointSize: CGFloat = (key.action == .return) ? 17 : 19
+            let symbolConfig = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
             iconView.image = UIImage(systemName: symbolName, withConfiguration: symbolConfig)
         } else {
             iconView.isHidden = true
@@ -134,12 +135,12 @@ final class KeyboardKeyView: UIView {
     private func font(for key: KeyboardKey, shift: ShiftState) -> UIFont {
         switch key.action {
         case .character:
-            UIFont.systemFont(ofSize: shift.isShifted ? 22 : 24, weight: .light)
+            UIFont.systemFont(ofSize: shift.isShifted ? 21 : 23, weight: .regular)
         case .symbol:
             UIFont.systemFont(ofSize: 21, weight: .regular)
-        case .planeSwitch, .space, .return:
-            UIFont.systemFont(ofSize: 16, weight: .regular)
-        case .shift, .backspace, .globe:
+        case .planeSwitch, .return:
+            UIFont.systemFont(ofSize: 16, weight: .medium)
+        case .space, .shift, .backspace, .globe:
             UIFont.systemFont(ofSize: 16, weight: .regular)
         }
     }

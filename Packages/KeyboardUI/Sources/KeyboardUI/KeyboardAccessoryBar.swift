@@ -62,10 +62,11 @@ final class KeyboardAccessoryBar: UIView {
 
         let foreground = palette.suggestionForeground.uiColor
         let highlightBackground = palette.suggestionHighlightBackground.uiColor
+        let verticalDividerColor = foreground.withAlphaComponent(0.14)
 
         for divider in dividers {
-            divider.backgroundColor = palette.accessorySeparator.uiColor
-            divider.isHidden = suggestions.isEmpty
+            divider.backgroundColor = verticalDividerColor
+            divider.isHidden = suggestions.count < 2
         }
 
         for (index, button) in slotButtons.enumerated() {
