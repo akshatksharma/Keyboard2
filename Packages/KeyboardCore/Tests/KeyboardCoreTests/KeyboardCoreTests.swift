@@ -1,0 +1,223 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import KeyboardCore
+
+@Suite("TextInputRules")
+struct TextInputRulesTests {
+    @Test("Sentence autocapitalization rules")
+    func sentenceAutoCapitalization() {
+        #expect(TextInputRules.shouldAutoCapitalize(contextBefore: nil, rule: .sentences))
+        #expect(TextInputRules.shouldAutoCapitalize(contextBefore: "", rule: .sentences))
+        #expect(TextInputRules.shouldAutoCapitalize(contextBefore: "Hello. ", rule: .sentences))
+        #expect(TextInputRules.shouldAutoCapitalize(contextBefore: "Wait?! ", rule: .sentences))
+        #expect(TextInputRules.shouldAutoCapitalize(contextBefore: "Hi!\" ", rule: .sentences))
+        #expect(TextInputRules.shouldAutoCapitalize(contextBefore: "Line one\n", rule: .sentences))
+
+        #expect(!TextInputRules.shouldAutoCapitalize(contextBefore: "Hello", rule: .sentences))
+        #expect(!TextInputRules.shouldAutoCapitalize(contextBefore: "Hello ", rule: .sentences))
+        #expect(!TextInputRules.shouldAutoCapitalize(contextBefore: "Hello.", rule: .sentences))
+    }
+
+    @Test("Word and all-characters autocapitalization rules")
+    func wordAndAllCapsRules() {
+        #expect(TextInputRules.shouldAutoCapitalize(contextBefore: "hello ", rule: .words))
+        #expect(!TextInputRules.shouldAutoCapitalize(contextBefore: "hel", rule: .words))
+        #expect(TextInputRules.shouldAutoCapitalize(contextBefore: "abc", rule: .allCharacters))
+        #expect(!TextInputRules.shouldAutoCapitalize(contextBefore: nil, rule: .none))
+    }
+
+    @Test("Double-space period insertion")
+    func doubleSpacePeriod() {
+        #expect(TextInputRules.shouldInsertPeriodForDoubleSpace(
+            contextBefore: "hello ",
+            fieldType: .default,
+            elapsedSinceLastSpace: 0.25
+        ))
+        #expect(!TextInputRules.shouldInsertPeriodForDoubleSpace(
+            contextBefore: "hello ",
+            fieldType: .url,
+            elapsedSinceLastSpace: 0.25
+        ))
+        #expect(!TextInputRules.shouldInsertPeriodForDoubleSpace(
+            contextBefore: "hello ",
+            fieldType: .emailAddress,
+            elapsedSinceLastSpace: 0.25
+        ))
+        #expect(!TextInputRules.shouldInsertPeriodForDoubleSpace(
+            contextBefore: "hello. ",
+            fieldType: .default,
+            elapsedSinceLastSpace: 0.25
+        ))
+        #expect(!TextInputRules.shouldInsertPeriodForDoubleSpace(
+            contextBefore: "hello ",
+            fieldType: .default,
+            elapsedSinceLastSpace: 0.9
+        ))
+    }
+
+    @Test("Word deletion length calculation")
+    func wordDeletionLength() {
+        #expect(TextInputRules.wordDeletionLength(contextBefore: "hello world") == 5)
+        #expect(TextInputRules.wordDeletionLength(contextBefore: "hello world   ") == 8)
+        #expect(TextInputRules.wordDeletionLength(contextBefore: "hello\n") == 1)
+    }
+
+    @Test("Current word prefix extraction")
+    func currentWordPrefix() {
+        #expect(TextInputRules.currentWordPrefix(contextBefore: "Hello wor") == "wor")
+        #expect(TextInputRules.currentWordPrefix(contextBefore: "don't") == "don't")
+        #expect(TextInputRules.currentWordPrefix(contextBefore: "Hello ") == "")
+    }
+}
+
+@Suite("KeyboardLayoutCalculator")
+struct KeyboardLayoutCalculatorTests {
+    @Test("Hit frames cover full width with zero dead zones across every row")
+    func edgeToEdgeHitFrames() {
+        let layout = KeyboardLayoutProvider.layout(
+            for: .alphabetic,
+            keyboardType: .default,
+            needsGlobeKey: true
+        )
+        let metrics = KeyboardLayoutMetrics.portraitPhone
+        let size = CGSize(width: 393, height: metrics.gridHeight)
+        let attrs = KeyboardLayoutCalculator.attributes(for: layout, in: size, metrics: metrics)
+
+        #expect(attrs.count == layout.flatMap { $0 }.count)
+
+        // Group back into rows by key counts and verify contiguous hitFrame coverage from 0 to width.
+        var cursor = 0
+        for row in layout {
+            let rowAttrs = Array(attrs[cursor..<(cursor + row.count)])
+            cursor += row.count
+
+            #expect(rowAttrs.first?.hitFrame.minX == 0)
+            #expect(abs((rowAttrs.last?.hitFrame.maxX ?? 0) - size.width) < 0.001)
+
+            for idx in 0..<(rowAttrs.count - 1) {
+                #expect(abs(rowAttrs[idx].hitFrame.maxX - rowAttrs[idx + 1].hitFrame.minX) < 0.001)
+            }
+        }
+    }
+
+    @Test("Field-specific bottom rows add email and URL shortcuts")
+    func fieldSpecificBottomRows() {
+        let emailBottom = KeyboardLayoutProvider.layout(
+            for: .alphabetic,
+            keyboardType: .emailAddress,
+            needsGlobeKey: false
+        ).last ?? []
+        #expect(emailBottom.contains { $0.action == .symbol("@") })
+        #expect(emailBottom.contains { $0.action == .symbol(".") })
+
+        let urlBottom = KeyboardLayoutProvider.layout(
+            for: .alphabetic,
+            keyboardType: .url,
+            needsGlobeKey: false
+        ).last ?? []
+        #expect(urlBottom.contains { $0.action == .symbol("/") })
+        let dotKey = urlBottom.first { $0.action == .symbol(".") }
+        #expect(dotKey?.variants.contains(".com") == true)
+    }
+}
+
+@Suite("KeyboardController")
+@MainActor
+struct KeyboardControllerTests {
+    @Test("Typing auto-capitalizes first letter, then drops to lowercase")
+    func autoCapsAndSingleShotShift() {
+        let proxy = MockTextDocumentProxy()
+        let controller = KeyboardController(documentProxy: proxy)
+
+        #expect(controller.shiftState == .uppercase)
+
+        let hKey = KeyboardKey(id: KeyID("h"), action: .character(lower: "h", upper: "H"))
+        let iKey = KeyboardKey(id: KeyID("i"), action: .character(lower: "i", upper: "I"))
+
+        controller.commit(hKey)
+        #expect(proxy.beforeCursor == "H")
+        #expect(controller.shiftState == .lowercase)
+
+        controller.commit(iKey)
+        #expect(proxy.beforeCursor == "Hi")
+    }
+
+    @Test("Manual un-shift overrides sentence auto-caps until next edit")
+    func manualUnshiftOverride() {
+        let proxy = MockTextDocumentProxy()
+        let controller = KeyboardController(documentProxy: proxy)
+        let shiftKey = KeyboardKey(id: KeyID("shift"), action: .shift, role: .system)
+        let aKey = KeyboardKey(id: KeyID("a"), action: .character(lower: "a", upper: "A"))
+
+        #expect(controller.shiftState == .uppercase)
+        controller.commit(shiftKey)
+        #expect(controller.shiftState == .lowercase)
+
+        controller.commit(aKey)
+        #expect(proxy.beforeCursor == "a")
+    }
+
+    @Test("Double-tap shift enables Caps Lock")
+    func doubleTapCapsLock() {
+        var currentTime = Date(timeIntervalSince1970: 1000)
+        let proxy = MockTextDocumentProxy(beforeCursor: "hello ")
+        let controller = KeyboardController(documentProxy: proxy, nowProvider: { currentTime })
+        let shiftKey = KeyboardKey(id: KeyID("shift"), action: .shift, role: .system)
+        let aKey = KeyboardKey(id: KeyID("a"), action: .character(lower: "a", upper: "A"))
+
+        #expect(controller.shiftState == .lowercase)
+        controller.commit(shiftKey)
+        #expect(controller.shiftState == .uppercase)
+
+        currentTime = currentTime.addingTimeInterval(0.2)
+        controller.commit(shiftKey)
+        #expect(controller.shiftState == .capsLock)
+
+        controller.commit(aKey)
+        controller.commit(aKey)
+        #expect(proxy.beforeCursor == "hello AA")
+        #expect(controller.shiftState == .capsLock)
+    }
+
+    @Test("Double-space inserts period and re-arms autocapitalization")
+    func doubleSpaceInsertsPeriod() {
+        var currentTime = Date(timeIntervalSince1970: 2000)
+        let proxy = MockTextDocumentProxy(beforeCursor: "Hello")
+        let controller = KeyboardController(documentProxy: proxy, nowProvider: { currentTime })
+        let spaceKey = KeyboardKey(id: KeyID("space"), action: .space, role: .space)
+
+        controller.commit(spaceKey)
+        #expect(proxy.beforeCursor == "Hello ")
+
+        currentTime = currentTime.addingTimeInterval(0.2)
+        controller.commit(spaceKey)
+        #expect(proxy.beforeCursor == "Hello. ")
+        #expect(controller.shiftState == .uppercase)
+    }
+
+    @Test("Selecting a suggestion replaces only the current word prefix and adds trailing space")
+    func selectSuggestionReplacesPrefix() {
+        let proxy = MockTextDocumentProxy(beforeCursor: "Hello wor")
+        let controller = KeyboardController(documentProxy: proxy)
+
+        controller.selectSuggestion(TextSuggestion(text: "world"))
+        #expect(proxy.beforeCursor == "Hello world ")
+    }
+
+    @Test("Chorded temporary shift uppercases repeated taps without accidentally engaging Caps Lock")
+    func chordedShiftDoesNotTriggerCapsLock() {
+        let proxy = MockTextDocumentProxy(beforeCursor: "hello ")
+        let controller = KeyboardController(documentProxy: proxy)
+        let aKey = KeyboardKey(id: KeyID("a"), action: .character(lower: "a", upper: "A"))
+        let bKey = KeyboardKey(id: KeyID("b"), action: .character(lower: "b", upper: "B"))
+
+        controller.engageTemporaryShift()
+        controller.commit(aKey)
+        controller.engageTemporaryShift()
+        controller.commit(bKey)
+
+        #expect(proxy.beforeCursor == "hello AB")
+        #expect(controller.shiftState == .lowercase)
+    }
+}

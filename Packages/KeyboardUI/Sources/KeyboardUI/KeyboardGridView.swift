@@ -1,0 +1,191 @@
+import KeyboardCore
+import UIKit
+
+@MainActor
+protocol KeyboardGridOverlayDelegate: AnyObject {
+    func gridView(_ gridView: KeyboardGridView, didUpdateGlobeHitFrame frame: CGRect?)
+    func gridView(_ gridView: KeyboardGridView, showCalloutText text: String, anchorFrameInGrid: CGRect)
+    func gridViewHideCallout(_ gridView: KeyboardGridView)
+    func gridView(_ gridView: KeyboardGridView, showVariants options: [String], anchorFrameInGrid: CGRect)
+    func gridView(_ gridView: KeyboardGridView, updateVariantSelectionAt pointInGrid: CGPoint) -> Bool
+    func gridViewHideVariants(_ gridView: KeyboardGridView) -> String?
+}
+
+/// Hosts pooled KeyboardKeyViews and owns multi-touch event routing for the key grid.
+final class KeyboardGridView: UIView {
+    private let controller: KeyboardController
+    private let feedback: KeyboardFeedbackGenerator
+    private var touchController: KeyboardTouchController!
+    weak var overlayDelegate: (any KeyboardGridOverlayDelegate)?
+
+    var metrics: KeyboardLayoutMetrics = .portraitPhone {
+        didSet {
+            if metrics != oldValue {
+                lastLaidOutBounds = .zero
+                setNeedsLayout()
+            }
+        }
+    }
+
+    private var keyViewPool: [KeyboardKeyView] = []
+    private var activeViewsByKeyID: [KeyID: KeyboardKeyView] = [:]
+    private(set) var currentAttributes: [KeyboardKeyLayoutAttributes] = []
+
+    private var lastLayout: [[KeyboardKey]] = []
+    private var lastLaidOutBounds: CGRect = .zero
+
+    init(controller: KeyboardController, feedback: KeyboardFeedbackGenerator) {
+        self.controller = controller
+        self.feedback = feedback
+        super.init(frame: .zero)
+        isMultipleTouchEnabled = true
+        touchController = KeyboardTouchController(
+            controller: controller,
+            feedback: feedback,
+            delegate: self
+        )
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    // MARK: - iOS 26 Observation-Tracked Updates
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+
+        // Structural state ONLY: plane, keyboardType, needsGlobeKey, and bounds.
+        let layout = KeyboardLayoutProvider.layout(
+            for: controller.plane,
+            keyboardType: controller.keyboardType,
+            needsGlobeKey: controller.needsGlobeKey
+        )
+
+        guard layout != lastLayout || bounds.size != lastLaidOutBounds.size else {
+            return
+        }
+
+        lastLayout = layout
+        lastLaidOutBounds = bounds
+
+        let attributes = KeyboardLayoutCalculator.attributes(
+            for: layout,
+            in: bounds.size,
+            metrics: metrics
+        )
+        currentAttributes = attributes
+
+        rebindPool(with: attributes)
+
+        let globeFrame = attributes.first(where: { $0.key.action == .globe })?.hitFrame
+        overlayDelegate?.gridView(self, didUpdateGlobeHitFrame: globeFrame)
+
+        // Ensure newly bound keys immediately receive current visual styling.
+        applyCurrentRenderContext()
+    }
+
+    override func updateProperties() {
+        super.updateProperties()
+        // Visual state ONLY: shiftState, returnKeyType, theme, colorScheme, isTrackpadActive.
+        // Changing these updates labels/colors with ZERO layout pass on KeyboardGridView.
+        applyCurrentRenderContext()
+    }
+
+    func cancelActiveTouches() {
+        touchController.cancelAllTouches()
+    }
+
+    // MARK: - Multi-Touch Entry
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        touchController.touchesBegan(touches, in: self)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        touchController.touchesMoved(touches, in: self)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        touchController.touchesEnded(touches, in: self)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        touchController.touchesCancelled(touches, in: self)
+    }
+
+    // MARK: - Pool Management
+
+    private func rebindPool(with attributes: [KeyboardKeyLayoutAttributes]) {
+        while keyViewPool.count < attributes.count {
+            let keyView = KeyboardKeyView(frame: .zero)
+            addSubview(keyView)
+            keyViewPool.append(keyView)
+        }
+
+        activeViewsByKeyID.removeAll(keepingCapacity: true)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        for (index, keyView) in keyViewPool.enumerated() {
+            if index < attributes.count {
+                let attr = attributes[index]
+                keyView.isHidden = false
+                keyView.bind(key: attr.key)
+                keyView.frame = attr.visualFrame
+                activeViewsByKeyID[attr.key.id] = keyView
+            } else {
+                keyView.isHidden = true
+            }
+        }
+
+        CATransaction.commit()
+    }
+
+    private func applyCurrentRenderContext() {
+        let context = KeyRenderContext(
+            shift: controller.shiftState,
+            returnKey: controller.returnKeyType,
+            theme: controller.theme,
+            colorScheme: controller.colorScheme,
+            dimLabels: controller.isTrackpadActive
+        )
+        for (_, keyView) in activeViewsByKeyID {
+            keyView.apply(context: context)
+        }
+    }
+}
+
+extension KeyboardGridView: KeyboardTouchControllerDelegate {
+    func setKeyPressed(_ keyID: KeyID, pressed: Bool) {
+        activeViewsByKeyID[keyID]?.setPressed(pressed)
+    }
+
+    func showCallout(for attributes: KeyboardKeyLayoutAttributes) {
+        guard let title = attributes.key.displayTitle(
+            shift: controller.shiftState,
+            returnKey: controller.returnKeyType
+        ) else {
+            return
+        }
+        overlayDelegate?.gridView(self, showCalloutText: title, anchorFrameInGrid: attributes.visualFrame)
+    }
+
+    func hideCallout() {
+        overlayDelegate?.gridViewHideCallout(self)
+    }
+
+    func showVariants(for attributes: KeyboardKeyLayoutAttributes, options: [String]) {
+        overlayDelegate?.gridView(self, showVariants: options, anchorFrameInGrid: attributes.visualFrame)
+    }
+
+    func updateVariantSelection(at pointInGrid: CGPoint) -> Bool {
+        overlayDelegate?.gridView(self, updateVariantSelectionAt: pointInGrid) ?? false
+    }
+
+    func hideVariants() -> String? {
+        overlayDelegate?.gridViewHideVariants(self)
+    }
+}

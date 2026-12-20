@@ -1,0 +1,18 @@
+# Generated Xcode project (re-generate via `xcodegen generate`)
+*.xcodeproj
+*.xcworkspace
+
+# Xcode & SwiftPM
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# macOS
+.DS_Store

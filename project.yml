@@ -1,0 +1,70 @@
+name: Keyboard2
+options:
+  bundleIdPrefix: com.akshatksharma
+  deploymentTarget:
+    iOS: "26.0"
+  xcodeVersion: "26.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    TARGETED_DEVICE_FAMILY: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+
+packages:
+  KeyboardCore:
+    path: Packages/KeyboardCore
+  KeyboardUI:
+    path: Packages/KeyboardUI
+
+targets:
+  KeyboardApp:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Targets/KeyboardApp
+        excludes:
+          - Info.plist
+    info:
+      path: Targets/KeyboardApp/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.akshatksharma.keyboard2
+        PRODUCT_NAME: Keyboard2
+        INFOPLIST_FILE: Targets/KeyboardApp/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    dependencies:
+      - package: KeyboardCore
+      - package: KeyboardUI
+      - target: KeyboardExtension
+        embed: true
+    scheme:
+      testTargets: []
+
+  KeyboardExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Targets/KeyboardExtension
+        excludes:
+          - Info.plist
+    info:
+      path: Targets/KeyboardExtension/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.akshatksharma.keyboard2.keyboard
+        PRODUCT_NAME: KeyboardExtension
+        INFOPLIST_FILE: Targets/KeyboardExtension/Info.plist
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+    dependencies:
+      - package: KeyboardCore
+      - package: KeyboardUI
+    scheme: {}

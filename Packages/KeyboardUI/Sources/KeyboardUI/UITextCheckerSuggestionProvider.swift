@@ -1,0 +1,91 @@
+import KeyboardCore
+import UIKit
+
+/// Phase 1 suggestion provider backed by UIKit's built-in UITextChecker and UILexicon.
+/// Keeps extension memory tiny while matching the TextSuggestionProviding protocol
+/// so a custom spatial autocorrect engine can replace it cleanly later.
+@MainActor
+public final class UITextCheckerSuggestionProvider: TextSuggestionProviding {
+    private let textChecker = UITextChecker()
+    private let language: String
+    private var lexiconEntries: [(userInput: String, documentText: String)] = []
+
+    public init(language: String = "en_US") {
+        self.language = language
+    }
+
+    public func updateLexicon(_ lexicon: UILexicon) {
+        lexiconEntries = lexicon.entries.map { ($0.userInput, $0.documentText) }
+    }
+
+    public func suggestions(
+        for prefix: String,
+        contextBefore: String
+    ) async -> [TextSuggestion] {
+        guard !prefix.isEmpty else { return [] }
+
+        var candidates: [TextSuggestion] = []
+        var seen: Set<String> = []
+
+        func appendCandidate(_ text: String, isAutocorrect: Bool = false) {
+            let key = text.lowercased()
+            guard !seen.contains(key), candidates.count < 3 else { return }
+            seen.insert(key)
+            candidates.append(TextSuggestion(text: text, isAutocorrect: isAutocorrect))
+        }
+
+        // 1. Exact Text Replacement or Contact match from UILexicon.
+        let lowerPrefix = prefix.lowercased()
+        for entry in lexiconEntries {
+            if entry.userInput.lowercased() == lowerPrefix && entry.documentText != prefix {
+                appendCandidate(entry.documentText, isAutocorrect: true)
+            }
+        }
+
+        let nsPrefix = prefix as NSString
+        let fullRange = NSRange(location: 0, length: nsPrefix.length)
+
+        // 2. Check spelling; if misspelled, surface top guess as primary autocorrect candidate.
+        let misspelled = textChecker.rangeOfMisspelledWord(
+            in: prefix,
+            range: fullRange,
+            startingAt: 0,
+            wrap: false,
+            language: language
+        )
+        if misspelled.location != NSNotFound,
+           let guesses = textChecker.guesses(forWordRange: misspelled, in: prefix, language: language) {
+            for (index, guess) in guesses.prefix(2).enumerated() {
+                appendCandidate(matchCase(of: guess, to: prefix), isAutocorrect: index == 0)
+            }
+        }
+
+        // 3. Word completions for partial prefix.
+        if let completions = textChecker.completions(
+            forPartialWordRange: fullRange,
+            in: prefix,
+            language: language
+        ) {
+            for completion in completions.prefix(3) {
+                appendCandidate(matchCase(of: completion, to: prefix))
+            }
+        }
+
+        // 4. Prefix match from Contacts / UILexicon if slots remain.
+        if candidates.count < 3 {
+            for entry in lexiconEntries where entry.documentText.lowercased().hasPrefix(lowerPrefix) {
+                appendCandidate(entry.documentText)
+            }
+        }
+
+        return candidates
+    }
+
+    private func matchCase(of candidate: String, to prefix: String) -> String {
+        guard let first = prefix.first, first.isUppercase else { return candidate }
+        if prefix.count > 1 && prefix.allSatisfy({ !$0.isLetter || $0.isUppercase }) {
+            return candidate.uppercased()
+        }
+        return candidate.prefix(1).uppercased() + candidate.dropFirst()
+    }
+}

@@ -1,0 +1,196 @@
+import KeyboardCore
+import UIKit
+
+/// Root UIInputView assigned directly to UIInputViewController.inputView.
+/// Conforms to UIInputViewAudioFeedback so UIDevice.current.playInputClick() works natively.
+public final class KeyboardInputView: UIInputView, UIInputViewAudioFeedback {
+    public var enableInputClicksWhenVisible: Bool { true }
+
+    public let controller: KeyboardController
+    public let feedbackGenerator: KeyboardFeedbackGenerator
+    public let inputModeSwitchButton = UIButton(type: .custom)
+
+    private let solidBackdropView = UIView()
+    private let glassBackdropView: UIVisualEffectView
+    private let accessoryBar: KeyboardAccessoryBar
+    private let gridView: KeyboardGridView
+    private let calloutView = KeyCalloutView()
+    private let variantsView = KeyVariantsView()
+
+    private var heightConstraint: NSLayoutConstraint?
+    private var currentMetrics: KeyboardLayoutMetrics = .portraitPhone
+    private var globeFrameInGrid: CGRect?
+
+    public var onDictationButtonTap: (() -> Void)? {
+        didSet {
+            accessoryBar.onTrailingActionTap = onDictationButtonTap
+        }
+    }
+
+    private let managesOwnHeight: Bool
+
+    public init(
+        controller: KeyboardController,
+        feedbackGenerator: KeyboardFeedbackGenerator = KeyboardFeedbackGenerator(),
+        managesOwnHeight: Bool = true
+    ) {
+        self.controller = controller
+        self.feedbackGenerator = feedbackGenerator
+        self.managesOwnHeight = managesOwnHeight
+        self.glassBackdropView = UIVisualEffectView(effect: UIGlassEffect())
+        self.accessoryBar = KeyboardAccessoryBar(controller: controller)
+        self.gridView = KeyboardGridView(controller: controller, feedback: feedbackGenerator)
+
+        super.init(frame: CGRect(x: 0, y: 0, width: 393, height: KeyboardLayoutMetrics.portraitPhone.totalHeight), inputViewStyle: .keyboard)
+        allowsSelfSizing = managesOwnHeight
+        translatesAutoresizingMaskIntoConstraints = !managesOwnHeight
+
+        setupHierarchy()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func setupHierarchy() {
+        solidBackdropView.isUserInteractionEnabled = false
+        glassBackdropView.isUserInteractionEnabled = false
+        addSubview(solidBackdropView)
+        addSubview(glassBackdropView)
+
+        addSubview(accessoryBar)
+
+        gridView.overlayDelegate = self
+        addSubview(gridView)
+
+        // Transparent overlay button positioned on top of the globe key so UIKit's
+        // handleInputModeList(from:with:) receives native tap + long-press UIEvents.
+        inputModeSwitchButton.backgroundColor = .clear
+        inputModeSwitchButton.accessibilityLabel = "Next Keyboard"
+        inputModeSwitchButton.isHidden = true
+        addSubview(inputModeSwitchButton)
+
+        // Popups sit at top z-order above BOTH accessoryBar and gridView so top-row keys never clip.
+        addSubview(calloutView)
+        addSubview(variantsView)
+
+        if managesOwnHeight {
+            let constraint = heightAnchor.constraint(equalToConstant: currentMetrics.totalHeight)
+            constraint.priority = UILayoutPriority(999)
+            constraint.isActive = true
+            heightConstraint = constraint
+        }
+    }
+
+    public func cancelActiveTouches() {
+        gridView.cancelActiveTouches()
+    }
+
+    // MARK: - iOS 26 Observation-Tracked Updates
+
+    public override func updateProperties() {
+        super.updateProperties()
+
+        let theme = controller.theme
+        let palette = theme.palette(for: controller.colorScheme)
+
+        if theme.usesLiquidGlassBackdrop {
+            glassBackdropView.isHidden = false
+            solidBackdropView.isHidden = true
+            // Keep a clean tint overlay behind keys without mutating UIGlassEffect to nil.
+            glassBackdropView.contentView.backgroundColor = palette.backdrop.uiColor.withAlphaComponent(0.35)
+        } else {
+            glassBackdropView.isHidden = true
+            solidBackdropView.isHidden = false
+            solidBackdropView.backgroundColor = palette.backdrop.uiColor
+        }
+    }
+
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+
+        let isCompactHeight = traitCollection.verticalSizeClass == .compact
+        let desiredMetrics = KeyboardLayoutMetrics.metrics(
+            forWidth: bounds.width,
+            isCompactHeight: isCompactHeight
+        )
+        if desiredMetrics != currentMetrics {
+            currentMetrics = desiredMetrics
+            gridView.metrics = desiredMetrics
+            heightConstraint?.constant = desiredMetrics.totalHeight
+        }
+
+        solidBackdropView.frame = bounds
+        glassBackdropView.frame = bounds
+
+        accessoryBar.frame = CGRect(
+            x: 0,
+            y: 0,
+            width: bounds.width,
+            height: currentMetrics.accessoryBarHeight
+        )
+
+        gridView.frame = CGRect(
+            x: 0,
+            y: currentMetrics.accessoryBarHeight,
+            width: bounds.width,
+            height: max(0, bounds.height - currentMetrics.accessoryBarHeight)
+        )
+
+        updateGlobeButtonFrame()
+    }
+
+    private func updateGlobeButtonFrame() {
+        if let globeFrameInGrid, controller.needsGlobeKey {
+            inputModeSwitchButton.isHidden = false
+            inputModeSwitchButton.frame = gridView.convert(globeFrameInGrid, to: self)
+        } else {
+            inputModeSwitchButton.isHidden = true
+        }
+    }
+}
+
+extension KeyboardInputView: KeyboardGridOverlayDelegate {
+    func gridView(_ gridView: KeyboardGridView, didUpdateGlobeHitFrame frame: CGRect?) {
+        globeFrameInGrid = frame
+        updateGlobeButtonFrame()
+    }
+
+    func gridView(_ gridView: KeyboardGridView, showCalloutText text: String, anchorFrameInGrid: CGRect) {
+        let anchorInSelf = gridView.convert(anchorFrameInGrid, to: self)
+        calloutView.show(
+            text: text,
+            anchorFrameInParent: anchorInSelf,
+            parentBounds: bounds,
+            theme: controller.theme,
+            colorScheme: controller.colorScheme
+        )
+    }
+
+    func gridViewHideCallout(_ gridView: KeyboardGridView) {
+        calloutView.hide()
+    }
+
+    func gridView(_ gridView: KeyboardGridView, showVariants options: [String], anchorFrameInGrid: CGRect) {
+        let anchorInSelf = gridView.convert(anchorFrameInGrid, to: self)
+        variantsView.show(
+            options: options,
+            anchorFrameInParent: anchorInSelf,
+            parentBounds: bounds,
+            theme: controller.theme,
+            colorScheme: controller.colorScheme
+        )
+    }
+
+    func gridView(_ gridView: KeyboardGridView, updateVariantSelectionAt pointInGrid: CGPoint) -> Bool {
+        let pointInSelf = gridView.convert(pointInGrid, to: self)
+        return variantsView.updateSelection(forPointInParent: pointInSelf)
+    }
+
+    func gridViewHideVariants(_ gridView: KeyboardGridView) -> String? {
+        let selected = variantsView.selectedText
+        variantsView.hide()
+        return selected
+    }
+}
