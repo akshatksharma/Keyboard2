@@ -1,5 +1,6 @@
 import KeyboardCore
 import KeyboardUI
+import QuartzCore
 import UIKit
 
 final class KeyboardViewController: UIInputViewController {
@@ -27,6 +28,15 @@ final class KeyboardViewController: UIInputViewController {
             for: .allTouchEvents
         )
 
+        suggestionProvider.onQueryMeasured = { [weak self] durationMs, timestamp, prefix in
+            self?.keyboardInputView.traceRecorder.recordLatency(
+                category: .textChecker,
+                durationMs: durationMs,
+                timestamp: timestamp,
+                detail: "prefix=\(prefix)"
+            )
+        }
+
         #if DEBUG
         keyboardInputView.onDebugTraceTap = { [weak self] in
             self?.copyTouchTraceToPasteboard()
@@ -46,6 +56,10 @@ final class KeyboardViewController: UIInputViewController {
             keyboardInputView.topAnchor.constraint(equalTo: view.topAnchor),
             keyboardInputView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+
+        // Passive root-level probe sits on UIInputViewController.view to observe every UITouch
+        // entering our extension BEFORE subview hit-testing or KeyboardGridView.touchesBegan.
+        keyboardInputView.installRootTouchProbe(on: view)
 
         // Tell iOS this keyboard provides its own dictation affordance so the system hides
         // the bottom-right chin dictation microphone button.
@@ -95,13 +109,31 @@ final class KeyboardViewController: UIInputViewController {
 
     override func textDidChange(_ textInput: (any UITextInput)?) {
         super.textDidChange(textInput)
+        keyboardInputView.traceRecorder.recordHostCallback(.textDidChange)
+        let start = CACurrentMediaTime()
         keyboardController.updateNeedsGlobeKey(needsInputModeSwitchKey)
         keyboardController.syncHostContext()
+        let durationMs = (CACurrentMediaTime() - start) * 1000.0
+        keyboardInputView.traceRecorder.recordLatency(
+            category: .syncHost,
+            durationMs: durationMs,
+            timestamp: start,
+            detail: "src=textDidChange"
+        )
     }
 
     override func selectionDidChange(_ textInput: (any UITextInput)?) {
         super.selectionDidChange(textInput)
+        keyboardInputView.traceRecorder.recordHostCallback(.selectionDidChange)
+        let start = CACurrentMediaTime()
         keyboardController.syncHostContext()
+        let durationMs = (CACurrentMediaTime() - start) * 1000.0
+        keyboardInputView.traceRecorder.recordLatency(
+            category: .syncHost,
+            durationMs: durationMs,
+            timestamp: start,
+            detail: "src=selectionDidChange"
+        )
     }
 
     #if DEBUG
@@ -115,7 +147,10 @@ final class KeyboardViewController: UIInputViewController {
             keyboardInputView.showAccessoryStatus("Long-press bug to paste trace")
             return
         }
-        let report = keyboardInputView.formattedTraceReport(hasFullAccess: hasFullAccess)
+        let report = keyboardInputView.formattedTraceReport(
+            hasFullAccess: hasFullAccess,
+            hostContextTail: textDocumentProxy.documentContextBeforeInput
+        )
         UIPasteboard.general.string = report
         keyboardInputView.showAccessoryStatus("Copied trace (\(count) events)")
     }
@@ -126,7 +161,10 @@ final class KeyboardViewController: UIInputViewController {
             keyboardInputView.showAccessoryStatus("No touch events yet")
             return
         }
-        let report = keyboardInputView.formattedTraceReport(hasFullAccess: hasFullAccess)
+        let report = keyboardInputView.formattedTraceReport(
+            hasFullAccess: hasFullAccess,
+            hostContextTail: textDocumentProxy.documentContextBeforeInput
+        )
         textDocumentProxy.insertText("\n" + report + "\n")
         keyboardInputView.traceRecorder.clear()
         keyboardInputView.showAccessoryStatus("Dumped trace (\(count) events)")

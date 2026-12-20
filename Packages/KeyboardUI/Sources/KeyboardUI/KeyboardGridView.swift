@@ -17,6 +17,7 @@ final class KeyboardGridView: UIView {
     private let feedback: KeyboardFeedbackGenerator
     private var touchController: KeyboardTouchController!
     weak var overlayDelegate: (any KeyboardGridOverlayDelegate)?
+    weak var touchProbe: TouchProbeGestureRecognizer?
 
     var metrics: KeyboardLayoutMetrics = .portraitPhone {
         didSet {
@@ -106,19 +107,19 @@ final class KeyboardGridView: UIView {
     // MARK: - Multi-Touch Entry
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        touchController.touchesBegan(touches, in: self)
+        touchController.touchesBegan(touches, with: event, in: self)
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        touchController.touchesMoved(touches, in: self)
+        touchController.touchesMoved(touches, with: event, in: self)
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        touchController.touchesEnded(touches, in: self)
+        touchController.touchesEnded(touches, with: event, in: self)
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        touchController.touchesCancelled(touches, in: self)
+        touchController.touchesCancelled(touches, with: event, in: self)
     }
 
     // MARK: - Pool Management
@@ -166,6 +167,10 @@ final class KeyboardGridView: UIView {
 
 extension KeyboardGridView: KeyboardTouchControllerDelegate {
     var gridBounds: CGRect { bounds }
+
+    func markTouchDeliveredToGrid(_ touchID: ObjectIdentifier) -> Double? {
+        touchProbe?.markDeliveredToGrid(touchID: touchID)
+    }
 
     func setKeyPressed(_ keyID: KeyID, pressed: Bool) {
         activeViewsByKeyID[keyID]?.setPressed(pressed)

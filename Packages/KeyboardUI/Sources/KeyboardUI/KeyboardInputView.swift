@@ -1,4 +1,5 @@
 import KeyboardCore
+import QuartzCore
 import UIKit
 
 /// Primary keyboard container view mounted inside UIInputViewController.view (and KeyboardInputViewRepresentable).
@@ -15,12 +16,15 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
     private let glassBackdropView: UIVisualEffectView
     private let accessoryBar: KeyboardAccessoryBar
     private let gridView: KeyboardGridView
+    private let touchProbe: TouchProbeGestureRecognizer
     private let calloutView = KeyCalloutView()
     private let variantsView = KeyVariantsView()
 
     private var heightConstraint: NSLayoutConstraint?
     private var currentMetrics: KeyboardLayoutMetrics = .portraitPhone
     private var globeFrameInGrid: CGRect?
+    private var lastHitOtherTimestamp: TimeInterval = -1
+    private var lastHitOtherPoint: CGPoint = .zero
 
     public var onDictationButtonTap: (() -> Void)? {
         didSet {
@@ -62,11 +66,19 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
             feedback: feedbackGenerator,
             traceRecorder: traceRecorder
         )
+        self.touchProbe = TouchProbeGestureRecognizer(
+            traceRecorder: traceRecorder,
+            gridCoordinateView: self.gridView
+        )
 
         super.init(frame: CGRect(x: 0, y: 0, width: 393, height: KeyboardLayoutMetrics.portraitPhone.totalHeight))
         backgroundColor = .clear
         isMultipleTouchEnabled = true
         translatesAutoresizingMaskIntoConstraints = !managesOwnHeight
+
+        controller.traceRecorder = traceRecorder
+        gridView.touchProbe = touchProbe
+        addGestureRecognizer(touchProbe)
 
         setupHierarchy()
     }
@@ -76,25 +88,61 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// Re-attaches the passive touch probe to a higher ancestor view (such as UIInputViewController.view)
+    /// so it observes every UITouch entering the extension before any subview hit-testing or view delivery.
+    public func installRootTouchProbe(on rootView: UIView) {
+        touchProbe.view?.removeGestureRecognizer(touchProbe)
+        rootView.addGestureRecognizer(touchProbe)
+    }
+
     /// Routes empty-slot touches just above the top key row (within 16pt) down into gridView
     /// so fast high taps on Q..P aren't dropped by the accessory bar.
     public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let hit = super.hitTest(point, with: event)
+        let resolved: UIView?
         if hit === self, point.y >= gridView.frame.minY - 16, bounds.contains(point) {
-            return gridView
+            resolved = gridView
+        } else {
+            resolved = hit
         }
-        return hit
+
+        if let event, event.type == .touches, resolved !== gridView, bounds.contains(point) {
+            let isDuplicate = abs(event.timestamp - lastHitOtherTimestamp) < 0.001
+                && hypot(point.x - lastHitOtherPoint.x, point.y - lastHitOtherPoint.y) < 0.5
+            if !isDuplicate {
+                lastHitOtherTimestamp = event.timestamp
+                lastHitOtherPoint = point
+                let pointInGrid = convert(point, to: gridView)
+                traceRecorder.record(
+                    kind: .hitOther,
+                    touchID: nil,
+                    timestamp: event.timestamp > 0 ? event.timestamp : CACurrentMediaTime(),
+                    point: pointInGrid,
+                    detail: "target=\(TouchProbeGestureRecognizer.describeView(resolved))"
+                )
+            }
+        }
+
+        return resolved
     }
 
     public func showAccessoryStatus(_ message: String) {
         accessoryBar.showTransientStatus(message)
     }
 
-    public func formattedTraceReport(hasFullAccess: Bool? = nil) -> String {
-        traceRecorder.formattedReport(
+    public func formattedTraceReport(
+        hasFullAccess: Bool? = nil,
+        hostContextTail: String? = nil
+    ) -> String {
+        let recognizers = TouchProbeGestureRecognizer.describeAncestorRecognizers(from: gridView)
+        let viewChain = TouchProbeGestureRecognizer.describeMultiTouchChain(from: gridView)
+        return traceRecorder.formattedReport(
             gridSize: gridView.bounds.size,
             plane: controller.plane,
-            hasFullAccess: hasFullAccess
+            hasFullAccess: hasFullAccess,
+            viewMultiTouchSummary: viewChain,
+            recognizers: recognizers,
+            hostContextTail: hostContextTail
         )
     }
 

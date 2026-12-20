@@ -1,4 +1,5 @@
 import KeyboardCore
+import QuartzCore
 import UIKit
 
 /// Phase 1 suggestion provider backed by UIKit's built-in UITextChecker and UILexicon.
@@ -9,6 +10,9 @@ public final class UITextCheckerSuggestionProvider: TextSuggestionProviding {
     private let textChecker = UITextChecker()
     private let language: String
     private var lexiconEntries: [(userInput: String, documentText: String)] = []
+
+    /// Optional diagnostics hook reporting `(durationMs, timestamp, prefix)` for each query.
+    public var onQueryMeasured: ((Double, TimeInterval, String) -> Void)?
 
     public init(language: String = "en_US") {
         self.language = language
@@ -23,6 +27,7 @@ public final class UITextCheckerSuggestionProvider: TextSuggestionProviding {
         contextBefore: String
     ) async -> [TextSuggestion] {
         guard !prefix.isEmpty else { return [] }
+        let start = CACurrentMediaTime()
 
         var candidates: [TextSuggestion] = []
         var seen: Set<String> = []
@@ -77,6 +82,9 @@ public final class UITextCheckerSuggestionProvider: TextSuggestionProviding {
                 appendCandidate(entry.documentText)
             }
         }
+
+        let durationMs = (CACurrentMediaTime() - start) * 1000.0
+        onQueryMeasured?(durationMs, start, prefix)
 
         return candidates
     }

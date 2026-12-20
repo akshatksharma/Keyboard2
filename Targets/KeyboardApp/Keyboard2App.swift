@@ -108,12 +108,14 @@ private struct LivePreviewView: View {
 
                 // Live multi-touch diagnostics bar
                 VStack(spacing: 6) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         Text("Down: \(traceSummary.totalDowns)")
                         Text("Commit: \(traceSummary.commits)")
                         Text("Roll: \(traceSummary.rollovers)")
-                        Text("Miss: \(traceSummary.misses)")
-                            .foregroundStyle(traceSummary.misses > 0 ? .orange : .secondary)
+                        Text("Probe: \(traceSummary.probeOnly)")
+                            .foregroundStyle(traceSummary.probeOnly > 0 ? .purple : .secondary)
+                        Text("Stall: \(traceSummary.stalls)")
+                            .foregroundStyle(traceSummary.stalls > 0 ? .orange : .secondary)
                         Text("Cancel: \(traceSummary.cancels)")
                             .foregroundStyle(traceSummary.cancels > 0 ? .red : .secondary)
                     }
@@ -132,14 +134,14 @@ private struct LivePreviewView: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
-                        .disabled(traceSummary.totalDowns == 0 && traceSummary.misses == 0)
+                        .disabled(traceSummary.totalDowns == 0 && traceSummary.misses == 0 && traceSummary.probeOnly == 0)
 
                         ShareLink(item: currentTraceReport()) {
                             Label("Share", systemImage: "square.and.arrow.up")
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                        .disabled(traceSummary.totalDowns == 0 && traceSummary.misses == 0)
+                        .disabled(traceSummary.totalDowns == 0 && traceSummary.misses == 0 && traceSummary.probeOnly == 0)
 
                         Button("Reset") {
                             mockProxy?.beforeCursor = ""
@@ -202,12 +204,12 @@ private struct LivePreviewView: View {
 
     private func currentTraceReport() -> String {
         let plane = controller?.plane ?? .alphabetic
-        let report = traceRecorder.formattedReport(
+        return traceRecorder.formattedReport(
             gridSize: CGSize(width: 393, height: KeyboardLayoutMetrics.portraitPhone.gridHeight),
             plane: plane,
-            hasFullAccess: nil
+            hasFullAccess: nil,
+            hostContextTail: previewBufferText
         )
-        return report + "\n# output_text: \"\(previewBufferText)\""
     }
 
     private func setupPreviewIfNeeded() {
@@ -229,6 +231,15 @@ private struct LivePreviewView: View {
         }
 
         let suggestionProvider = UITextCheckerSuggestionProvider()
+        let recorder = traceRecorder
+        suggestionProvider.onQueryMeasured = { durationMs, timestamp, prefix in
+            recorder.recordLatency(
+                category: .textChecker,
+                durationMs: durationMs,
+                timestamp: timestamp,
+                detail: "prefix=\(prefix)"
+            )
+        }
         let keyboardController = KeyboardController(
             documentProxy: proxy,
             theme: initialTheme,

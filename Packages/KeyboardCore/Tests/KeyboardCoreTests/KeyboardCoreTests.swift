@@ -249,5 +249,52 @@ struct TouchTraceRecorderTests {
         #expect(report.contains("ROLLOVER"))
         #expect(report.contains("CANCEL"))
     }
+
+    @Test("Tracks upstream probes, latency stalls, committed vs host tail, and recognizer metadata")
+    func upstreamProbesAndStallTracking() {
+        let recorder = TouchTraceRecorder(maxEntries: 20)
+        let t1 = NSObject()
+        let id1 = ObjectIdentifier(t1)
+
+        recorder.recordDeliveryLag(14.5)
+        recorder.recordGateDelay(6.2)
+        recorder.recordHostCallback(.textDidChange)
+        recorder.recordHostCallback(.selectionDidChange)
+        recorder.recordLatency(category: .feedback, durationMs: 1.5, timestamp: 1.0, detail: "letter.a")
+        recorder.recordLatency(category: .textChecker, durationMs: 12.4, timestamp: 1.05, detail: "prefix=aks")
+        recorder.record(kind: .probeOnly, touchID: id1, timestamp: 1.1, point: CGPoint(x: 42, y: 80), detail: "view=KeyboardGridView")
+        recorder.record(kind: .hitOther, touchID: nil, timestamp: 1.2, point: CGPoint(x: 90, y: -12), detail: "target=UIButton")
+        recorder.record(kind: .orphanUp, touchID: nil, timestamp: 1.3, point: CGPoint(x: 100, y: 80), detail: "end=ended")
+        recorder.record(kind: .ghostTouch, touchID: nil, timestamp: 1.4, point: CGPoint(x: 200, y: 90), detail: "phase=stationary")
+        recorder.recordCommittedText("hello")
+        recorder.recordCommittedBackspace(count: 1)
+        recorder.recordCommittedText("p")
+
+        #expect(recorder.summary.stalls == 1)
+        #expect(recorder.summary.probeOnly == 1)
+        #expect(recorder.summary.hitOther == 1)
+        #expect(recorder.summary.orphanUps == 1)
+        #expect(recorder.summary.ghostTouches == 1)
+        #expect(recorder.summary.maxTextCheckerMs == 12.4)
+        #expect(recorder.summary.textDidChangeCount == 1)
+        #expect(recorder.summary.selectionDidChangeCount == 1)
+        #expect(recorder.committedTail == "hellp")
+
+        let report = recorder.formattedReport(
+            gridSize: CGSize(width: 402, height: 222),
+            plane: .alphabetic,
+            hasFullAccess: true,
+            viewMultiTouchSummary: "KeyboardGridView(mt=1) -> KeyboardInputView(mt=1)",
+            recognizers: ["UIWindow:UISystemGestureGateGestureRecognizer(dB=1,dE=0,cV=1,en=1)"],
+            hostContextTail: "hellp"
+        )
+        #expect(report.contains("probeOnly=1 hitOther=1 stalls=1 orphanUps=1 ghosts=1"))
+        #expect(report.contains("maxLag=14.5ms maxGate=6.2ms"))
+        #expect(report.contains("maxChecker=12.4ms"))
+        #expect(report.contains("# views: KeyboardGridView(mt=1)"))
+        #expect(report.contains("# recognizers: UIWindow:UISystemGestureGateGestureRecognizer"))
+        #expect(report.contains("# committed_tail: \"hellp\""))
+        #expect(report.contains("# host_tail: \"hellp\""))
+    }
 }
 

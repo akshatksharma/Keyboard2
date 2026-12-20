@@ -1,11 +1,13 @@
 import KeyboardCore
 import OSLog
+import QuartzCore
 import UIKit
 
 @MainActor
 protocol KeyboardTouchControllerDelegate: AnyObject {
     var currentAttributes: [KeyboardKeyLayoutAttributes] { get }
     var gridBounds: CGRect { get }
+    func markTouchDeliveredToGrid(_ touchID: ObjectIdentifier) -> Double?
     func setKeyPressed(_ keyID: KeyID, pressed: Bool)
     func showCallout(for attributes: KeyboardKeyLayoutAttributes)
     func hideCallout()
@@ -50,6 +52,8 @@ final class KeyboardTouchController {
     private let traceRecorder: TouchTraceRecorder
     private weak var delegate: (any KeyboardTouchControllerDelegate)?
     private var activeTouches: [ObjectIdentifier: ActiveTouch] = [:]
+    private var flushedTouchIDs: Set<ObjectIdentifier> = []
+    private var loggedGhostTouchIDs: Set<ObjectIdentifier> = []
 
     private let trackpadStepPoints: CGFloat = 9.0
     /// Minimum thumb travel (in points) before retargeting a character key during a fast tap.
@@ -73,21 +77,37 @@ final class KeyboardTouchController {
             delegate?.setKeyPressed(touch.attributes.key.id, pressed: false)
             traceRecorder.releaseTouchNumber(for: id)
         }
+        for id in flushedTouchIDs {
+            traceRecorder.releaseTouchNumber(for: id)
+        }
         activeTouches.removeAll()
+        flushedTouchIDs.removeAll()
+        loggedGhostTouchIDs.removeAll()
         controller.endBackspaceRepeat()
         controller.setTrackpadActive(false)
         delegate?.hideCallout()
         _ = delegate?.hideVariants()
     }
 
-    func touchesBegan(_ touches: Set<UITouch>, in view: UIView) {
+    func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?, in view: UIView) {
         // Sort by hardware timestamp so two thumbs landing in the same 120Hz frame preserve order.
         let sortedTouches = touches.sorted { $0.timestamp < $1.timestamp }
+        let nowWall = CACurrentMediaTime()
+        let allCount = event?.allTouches?.count ?? touches.count
+        let batchCount = touches.count
 
         for uiTouch in sortedTouches {
             let id = ObjectIdentifier(uiTouch)
             let point = uiTouch.location(in: view)
             let wasTopOvershoot = point.y < 0
+            let lagMs = max(0, (nowWall - uiTouch.timestamp) * 1000.0)
+            let gateDelayMs = delegate?.markTouchDeliveredToGrid(id)
+            let coalescedCount = event?.coalescedTouches(for: uiTouch)?.count ?? 1
+
+            traceRecorder.recordDeliveryLag(lagMs)
+            if let gateDelayMs {
+                traceRecorder.recordGateDelay(gateDelayMs)
+            }
 
             guard let hit = hitTest(point) else {
                 let boundsDesc = delegate.map { "\(Int($0.gridBounds.width))x\(Int($0.gridBounds.height))" } ?? "nil"
@@ -96,7 +116,7 @@ final class KeyboardTouchController {
                     touchID: id,
                     timestamp: uiTouch.timestamp,
                     point: point,
-                    detail: "bounds=\(boundsDesc)"
+                    detail: "bounds=\(boundsDesc) lag=\(String(format: "%.1f", lagMs))ms r=\(String(format: "%.1f", uiTouch.majorRadius))"
                 )
                 Self.logger.debug("DOWN_MISS at (\(point.x, format: .fixed(precision: 1)), \(point.y, format: .fixed(precision: 1)))")
                 continue
@@ -115,26 +135,63 @@ final class KeyboardTouchController {
             let active = ActiveTouch(attributes: hit, startPoint: point)
             activeTouches[id] = active
 
-            let detail = wasTopOvershoot
-                ? "active=\(activeTouches.count) top_overshoot"
-                : "active=\(activeTouches.count)"
+            var parts: [String] = ["active=\(activeTouches.count)"]
+            if uiTouch.majorRadius > 0 {
+                parts.append(String(format: "r=%.1f", uiTouch.majorRadius))
+            }
+            if lagMs >= 10.0 {
+                parts.append(String(format: "lag=%.1fms", lagMs))
+            }
+            if let gateDelayMs, gateDelayMs >= 2.0 {
+                parts.append(String(format: "gate=%.1fms", gateDelayMs))
+            }
+            if allCount > 1 {
+                parts.append("all=\(allCount)")
+            }
+            if batchCount > 1 {
+                parts.append("batch=\(batchCount)")
+            }
+            if coalescedCount > 1 {
+                parts.append("coal=\(coalescedCount)")
+            }
+            if wasTopOvershoot {
+                parts.append("top_overshoot")
+            }
+
             traceRecorder.record(
                 kind: .down,
                 touchID: id,
                 timestamp: uiTouch.timestamp,
                 point: point,
                 keyID: hit.key.id,
-                detail: detail
+                detail: parts.joined(separator: " ")
             )
 
             delegate?.setKeyPressed(hit.key.id, pressed: true)
+
+            let feedbackStart = CACurrentMediaTime()
             feedback.keyPressed()
+            let feedbackMs = (CACurrentMediaTime() - feedbackStart) * 1000.0
+            traceRecorder.recordLatency(
+                category: .feedback,
+                durationMs: feedbackMs,
+                timestamp: uiTouch.timestamp,
+                detail: hit.key.id.rawValue
+            )
 
             switch hit.key.action {
             case .backspace:
                 // Delete immediately on touch-down for snappy feel, then accelerate while held.
                 active.mode = .backspaceRepeating
+                let commitStart = CACurrentMediaTime()
                 controller.deleteBackward(byWord: false)
+                let commitMs = (CACurrentMediaTime() - commitStart) * 1000.0
+                traceRecorder.recordLatency(
+                    category: .commit,
+                    durationMs: commitMs,
+                    timestamp: uiTouch.timestamp,
+                    detail: hit.key.id.rawValue
+                )
                 traceRecorder.record(
                     kind: .mode,
                     touchID: id,
@@ -151,7 +208,7 @@ final class KeyboardTouchController {
             case .planeSwitch:
                 // Switch planes immediately on touch-down so two-thumb `123` + symbol/number works cleanly.
                 active.mode = .alreadyCommitted
-                controller.commit(hit.key)
+                commitTimed(hit.key, timestamp: uiTouch.timestamp)
                 traceRecorder.record(
                     kind: .planeSwitch,
                     touchID: id,
@@ -174,9 +231,11 @@ final class KeyboardTouchController {
                 break
             }
         }
+
+        inspectForGhostTouches(in: event, view: view)
     }
 
-    func touchesMoved(_ touches: Set<UITouch>, in view: UIView) {
+    func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?, in view: UIView) {
         let sortedTouches = touches.sorted { $0.timestamp < $1.timestamp }
 
         for uiTouch in sortedTouches {
@@ -256,21 +315,40 @@ final class KeyboardTouchController {
         }
     }
 
-    func touchesEnded(_ touches: Set<UITouch>, in view: UIView) {
+    func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?, in view: UIView) {
         let sortedTouches = touches.sorted { $0.timestamp < $1.timestamp }
+        let nowWall = CACurrentMediaTime()
+        let allCount = event?.allTouches?.count ?? touches.count
 
         for uiTouch in sortedTouches {
             let id = ObjectIdentifier(uiTouch)
             let point = uiTouch.location(in: view)
+            loggedGhostTouchIDs.remove(id)
 
             guard let active = activeTouches.removeValue(forKey: id) else {
-                traceRecorder.record(
-                    kind: .up,
-                    touchID: id,
-                    timestamp: uiTouch.timestamp,
-                    point: point,
-                    detail: "already_flushed"
-                )
+                if flushedTouchIDs.remove(id) != nil {
+                    traceRecorder.record(
+                        kind: .up,
+                        touchID: id,
+                        timestamp: uiTouch.timestamp,
+                        point: point,
+                        detail: "already_flushed"
+                    )
+                } else {
+                    let lagMs = max(0, (nowWall - uiTouch.timestamp) * 1000.0)
+                    traceRecorder.record(
+                        kind: .orphanUp,
+                        touchID: id,
+                        timestamp: uiTouch.timestamp,
+                        point: point,
+                        detail: String(
+                            format: "end=ended r=%.1f lag=%.1fms all=%d",
+                            uiTouch.majorRadius,
+                            lagMs,
+                            allCount
+                        )
+                    )
+                }
                 traceRecorder.releaseTouchNumber(for: id)
                 continue
             }
@@ -315,7 +393,7 @@ final class KeyboardTouchController {
                 let chosen = delegate?.hideVariants()
                 delegate?.hideCallout()
                 if let chosen {
-                    controller.commit(active.attributes.key, overrideText: chosen)
+                    commitTimed(active.attributes.key, overrideText: chosen, timestamp: uiTouch.timestamp)
                     traceRecorder.record(
                         kind: .up,
                         touchID: id,
@@ -339,7 +417,7 @@ final class KeyboardTouchController {
                         detail: "shift_chord_release"
                     )
                 } else {
-                    controller.commit(active.attributes.key)
+                    commitTimed(active.attributes.key, timestamp: uiTouch.timestamp)
                     traceRecorder.record(
                         kind: .up,
                         touchID: id,
@@ -354,16 +432,36 @@ final class KeyboardTouchController {
 
             traceRecorder.releaseTouchNumber(for: id)
         }
+
+        inspectForGhostTouches(in: event, view: view)
     }
 
-    func touchesCancelled(_ touches: Set<UITouch>, in view: UIView) {
+    func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?, in view: UIView) {
         let sortedTouches = touches.sorted { $0.timestamp < $1.timestamp }
+        let nowWall = CACurrentMediaTime()
+        let allCount = event?.allTouches?.count ?? touches.count
 
         for uiTouch in sortedTouches {
             let id = ObjectIdentifier(uiTouch)
             let point = uiTouch.location(in: view)
+            loggedGhostTouchIDs.remove(id)
 
             guard let active = activeTouches.removeValue(forKey: id) else {
+                if flushedTouchIDs.remove(id) == nil {
+                    let lagMs = max(0, (nowWall - uiTouch.timestamp) * 1000.0)
+                    traceRecorder.record(
+                        kind: .orphanUp,
+                        touchID: id,
+                        timestamp: uiTouch.timestamp,
+                        point: point,
+                        detail: String(
+                            format: "end=cancelled r=%.1f lag=%.1fms all=%d",
+                            uiTouch.majorRadius,
+                            lagMs,
+                            allCount
+                        )
+                    )
+                }
                 traceRecorder.releaseTouchNumber(for: id)
                 continue
             }
@@ -399,6 +497,45 @@ final class KeyboardTouchController {
 
     // MARK: - Private Helpers
 
+    private func commitTimed(_ key: KeyboardKey, overrideText: String? = nil, timestamp: TimeInterval) {
+        let start = CACurrentMediaTime()
+        controller.commit(key, overrideText: overrideText)
+        let durationMs = (CACurrentMediaTime() - start) * 1000.0
+        traceRecorder.recordLatency(
+            category: .commit,
+            durationMs: durationMs,
+            timestamp: timestamp,
+            detail: key.id.rawValue
+        )
+    }
+
+    private func inspectForGhostTouches(in event: UIEvent?, view: UIView) {
+        guard let allTouches = event?.allTouches else { return }
+        for uiTouch in allTouches {
+            let phase = uiTouch.phase
+            guard phase == .began || phase == .moved || phase == .stationary else { continue }
+            let id = ObjectIdentifier(uiTouch)
+            guard activeTouches[id] == nil, !flushedTouchIDs.contains(id), !loggedGhostTouchIDs.contains(id) else {
+                continue
+            }
+            loggedGhostTouchIDs.insert(id)
+            let point = uiTouch.location(in: view)
+            let phaseName: String = switch phase {
+            case .began: "began"
+            case .moved: "moved"
+            case .stationary: "stationary"
+            default: "other"
+            }
+            traceRecorder.record(
+                kind: .ghostTouch,
+                touchID: id,
+                timestamp: uiTouch.timestamp,
+                point: point,
+                detail: "phase=\(phaseName) view=\(TouchProbeGestureRecognizer.describeView(uiTouch.view)) r=\(String(format: "%.1f", uiTouch.majorRadius))"
+            )
+        }
+    }
+
     private func hitTest(_ point: CGPoint) -> KeyboardKeyLayoutAttributes? {
         guard let attributes = delegate?.currentAttributes, !attributes.isEmpty else { return nil }
         // Clamp slight upward overshoot (from empty accessory bar passthrough) onto top-row keys.
@@ -428,9 +565,10 @@ final class KeyboardTouchController {
         for (id, active) in toCommit {
             active.longPressTask?.cancel()
             activeTouches.removeValue(forKey: id)
+            flushedTouchIDs.insert(id)
             delegate?.setKeyPressed(active.attributes.key.id, pressed: false)
             delegate?.hideCallout()
-            controller.commit(active.attributes.key)
+            commitTimed(active.attributes.key, timestamp: timestamp)
             traceRecorder.record(
                 kind: .rollover,
                 touchID: id,

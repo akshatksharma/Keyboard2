@@ -42,6 +42,7 @@ public final class KeyboardController {
     @ObservationIgnored private var lastShiftTapTime: Date?
     @ObservationIgnored private var lastSpaceTapTime: Date?
     @ObservationIgnored private let nowProvider: () -> Date
+    @ObservationIgnored public weak var traceRecorder: TouchTraceRecorder?
 
     public init(
         documentProxy: (any TextDocumentProxying)? = nil,
@@ -146,6 +147,7 @@ public final class KeyboardController {
             lastSpaceTapTime = nil
             didManuallyUnshift = false
             documentProxy?.insertText("\n")
+            traceRecorder?.recordCommittedText("\n")
             applyAutoCapitalizationIfNeeded()
             scheduleSuggestionRefresh()
 
@@ -185,6 +187,7 @@ public final class KeyboardController {
         for _ in 0..<count {
             proxy.deleteBackward()
         }
+        traceRecorder?.recordCommittedBackspace(count: count)
 
         applyAutoCapitalizationIfNeeded()
         scheduleSuggestionRefresh()
@@ -214,7 +217,10 @@ public final class KeyboardController {
         for _ in 0..<prefix.count {
             proxy.deleteBackward()
         }
-        proxy.insertText(suggestion.text + " ")
+        let inserted = suggestion.text + " "
+        proxy.insertText(inserted)
+        traceRecorder?.recordCommittedBackspace(count: prefix.count)
+        traceRecorder?.recordCommittedText(inserted)
 
         if plane != .alphabetic {
             plane = .alphabetic
@@ -235,6 +241,7 @@ public final class KeyboardController {
         lastSpaceTapTime = nil
         didManuallyUnshift = false
         documentProxy?.insertText(text)
+        traceRecorder?.recordCommittedText(text)
 
         if shiftState == .uppercase {
             shiftState = .lowercase
@@ -289,9 +296,12 @@ public final class KeyboardController {
            ) {
             proxy.deleteBackward()
             proxy.insertText(". ")
+            traceRecorder?.recordCommittedBackspace(count: 1)
+            traceRecorder?.recordCommittedText(". ")
             lastSpaceTapTime = nil
         } else {
             proxy.insertText(" ")
+            traceRecorder?.recordCommittedText(" ")
             lastSpaceTapTime = now
         }
 
