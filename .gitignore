@@ -1,6 +1,7 @@
-# Generated Xcode project (re-generate via `xcodegen generate`)
-*.xcodeproj
+# Workspaces & user-specific Xcode files
 *.xcworkspace
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
 
 # Xcode & SwiftPM
 .build/

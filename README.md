@@ -23,12 +23,13 @@ An iOS 26+ custom keyboard extension built for native feel, 120Hz responsiveness
 
 ## Getting Started on macOS
 
-1. Install XcodeGen if needed and generate the Xcode project:
+1. Clone the repo and open the checked-in Xcode project directly (no XcodeGen required):
    ```bash
-   brew install xcodegen
-   xcodegen generate
+   git clone https://github.com/akshatksharma/Keyboard2.git
+   cd Keyboard2
    open Keyboard2.xcodeproj
    ```
+   *(A [`project.yml`](project.yml) spec is also included if you ever want to regenerate the project with `xcodegen generate`.)*
 2. Select your **Signing Team** on both `KeyboardApp` and `KeyboardExtension` under *Signing & Capabilities*.
    - Free Apple IDs work immediately for testing typing, suggestions, and the in-app preview.
    - To sync themes across App ↔ Extension via **App Groups**, add the **App Groups** capability (`group.com.akshatksharma.keyboard2`) to both targets (requires a paid Apple Developer account).

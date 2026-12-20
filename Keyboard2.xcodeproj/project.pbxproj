@@ -1,0 +1,453 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A60000010000000000000001 /* Keyboard2App.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40000010000000000000001 /* Keyboard2App.swift */; };
+		A60000010000000000000002 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A40000010000000000000002 /* Assets.xcassets */; };
+		A60000010000000000000003 /* KeyboardCore in Frameworks */ = {isa = PBXBuildFile; productRef = A50000020000000000000001 /* KeyboardCore */; };
+		A60000010000000000000004 /* KeyboardUI in Frameworks */ = {isa = PBXBuildFile; productRef = A50000020000000000000002 /* KeyboardUI */; };
+		A60000010000000000000005 /* KeyboardExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A40000020000000000000002 /* KeyboardExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A60000010000000000000006 /* KeyboardViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40000010000000000000004 /* KeyboardViewController.swift */; };
+		A60000010000000000000007 /* UITextDocumentProxyAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40000010000000000000005 /* UITextDocumentProxyAdapter.swift */; };
+		A60000010000000000000008 /* KeyboardCore in Frameworks */ = {isa = PBXBuildFile; productRef = A50000020000000000000003 /* KeyboardCore */; };
+		A60000010000000000000009 /* KeyboardUI in Frameworks */ = {isa = PBXBuildFile; productRef = A50000020000000000000004 /* KeyboardUI */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		A80000010000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A10000010000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A20000010000000000000002;
+			remoteInfo = KeyboardExtension;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A70000040000000000000001 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				A60000010000000000000005 /* KeyboardExtension.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		A40000010000000000000001 /* Keyboard2App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keyboard2App.swift; sourceTree = "<group>"; };
+		A40000010000000000000002 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A40000010000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A40000010000000000000004 /* KeyboardViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardViewController.swift; sourceTree = "<group>"; };
+		A40000010000000000000005 /* UITextDocumentProxyAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITextDocumentProxyAdapter.swift; sourceTree = "<group>"; };
+		A40000010000000000000006 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A40000020000000000000001 /* Keyboard2.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Keyboard2.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A40000020000000000000002 /* KeyboardExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KeyboardExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A70000020000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A60000010000000000000003 /* KeyboardCore in Frameworks */,
+				A60000010000000000000004 /* KeyboardUI in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A70000020000000000000002 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A60000010000000000000008 /* KeyboardCore in Frameworks */,
+				A60000010000000000000009 /* KeyboardUI in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A30000010000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				A30000010000000000000002 /* Targets */,
+				A30000010000000000000005 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A30000010000000000000002 /* Targets */ = {
+			isa = PBXGroup;
+			children = (
+				A30000010000000000000003 /* KeyboardApp */,
+				A30000010000000000000004 /* KeyboardExtension */,
+			);
+			path = Targets;
+			sourceTree = "<group>";
+		};
+		A30000010000000000000003 /* KeyboardApp */ = {
+			isa = PBXGroup;
+			children = (
+				A40000010000000000000001 /* Keyboard2App.swift */,
+				A40000010000000000000002 /* Assets.xcassets */,
+				A40000010000000000000003 /* Info.plist */,
+			);
+			path = KeyboardApp;
+			sourceTree = "<group>";
+		};
+		A30000010000000000000004 /* KeyboardExtension */ = {
+			isa = PBXGroup;
+			children = (
+				A40000010000000000000004 /* KeyboardViewController.swift */,
+				A40000010000000000000005 /* UITextDocumentProxyAdapter.swift */,
+				A40000010000000000000006 /* Info.plist */,
+			);
+			path = KeyboardExtension;
+			sourceTree = "<group>";
+		};
+		A30000010000000000000005 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A40000020000000000000001 /* Keyboard2.app */,
+				A40000020000000000000002 /* KeyboardExtension.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A20000010000000000000001 /* KeyboardApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A20000020000000000000001 /* Build configuration list for PBXNativeTarget "KeyboardApp" */;
+			buildPhases = (
+				A70000010000000000000001 /* Sources */,
+				A70000020000000000000001 /* Frameworks */,
+				A70000030000000000000001 /* Resources */,
+				A70000040000000000000001 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A80000020000000000000001 /* PBXTargetDependency */,
+			);
+			name = KeyboardApp;
+			packageProductDependencies = (
+				A50000020000000000000001 /* KeyboardCore */,
+				A50000020000000000000002 /* KeyboardUI */,
+			);
+			productName = Keyboard2;
+			productReference = A40000020000000000000001 /* Keyboard2.app */;
+			productType = "com.apple.product-type.application";
+		};
+		A20000010000000000000002 /* KeyboardExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A20000020000000000000002 /* Build configuration list for PBXNativeTarget "KeyboardExtension" */;
+			buildPhases = (
+				A70000010000000000000002 /* Sources */,
+				A70000020000000000000002 /* Frameworks */,
+				A70000030000000000000002 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = KeyboardExtension;
+			packageProductDependencies = (
+				A50000020000000000000003 /* KeyboardCore */,
+				A50000020000000000000004 /* KeyboardUI */,
+			);
+			productName = KeyboardExtension;
+			productReference = A40000020000000000000002 /* KeyboardExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A10000010000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2600;
+				LastUpgradeCheck = 2600;
+				TargetAttributes = {
+					A20000010000000000000001 = {
+						CreatedOnToolsVersion = 26.0;
+						ProvisioningStyle = Automatic;
+					};
+					A20000010000000000000002 = {
+						CreatedOnToolsVersion = 26.0;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = A10000020000000000000001 /* Build configuration list for PBXProject "Keyboard2" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = A30000010000000000000001;
+			packageReferences = (
+				A50000010000000000000001 /* XCLocalSwiftPackageReference "Packages/KeyboardCore" */,
+				A50000010000000000000002 /* XCLocalSwiftPackageReference "Packages/KeyboardUI" */,
+			);
+			productRefGroup = A30000010000000000000005 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A20000010000000000000001 /* KeyboardApp */,
+				A20000010000000000000002 /* KeyboardExtension */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A70000030000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A60000010000000000000002 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A70000030000000000000002 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A70000010000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A60000010000000000000001 /* Keyboard2App.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A70000010000000000000002 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A60000010000000000000006 /* KeyboardViewController.swift in Sources */,
+				A60000010000000000000007 /* UITextDocumentProxyAdapter.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A80000020000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A20000010000000000000002 /* KeyboardExtension */;
+			targetProxy = A80000010000000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		A10000030000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		A10000030000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.1.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		A20000030000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Targets/KeyboardApp/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.akshatksharma.keyboard2;
+				PRODUCT_NAME = Keyboard2;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Debug;
+		};
+		A20000030000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Targets/KeyboardApp/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.akshatksharma.keyboard2;
+				PRODUCT_NAME = Keyboard2;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Release;
+		};
+		A20000030000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Targets/KeyboardExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.akshatksharma.keyboard2.keyboard;
+				PRODUCT_NAME = KeyboardExtension;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Debug;
+		};
+		A20000030000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Targets/KeyboardExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.akshatksharma.keyboard2.keyboard;
+				PRODUCT_NAME = KeyboardExtension;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A10000020000000000000001 /* Build configuration list for PBXProject "Keyboard2" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10000030000000000000001 /* Debug */,
+				A10000030000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A20000020000000000000001 /* Build configuration list for PBXNativeTarget "KeyboardApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A20000030000000000000001 /* Debug */,
+				A20000030000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A20000020000000000000002 /* Build configuration list for PBXNativeTarget "KeyboardExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A20000030000000000000003 /* Debug */,
+				A20000030000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		A50000010000000000000001 /* XCLocalSwiftPackageReference "Packages/KeyboardCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/KeyboardCore;
+		};
+		A50000010000000000000002 /* XCLocalSwiftPackageReference "Packages/KeyboardUI" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/KeyboardUI;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A50000020000000000000001 /* KeyboardCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A50000010000000000000001 /* XCLocalSwiftPackageReference "Packages/KeyboardCore" */;
+			productName = KeyboardCore;
+		};
+		A50000020000000000000002 /* KeyboardUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A50000010000000000000002 /* XCLocalSwiftPackageReference "Packages/KeyboardUI" */;
+			productName = KeyboardUI;
+		};
+		A50000020000000000000003 /* KeyboardCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A50000010000000000000001 /* XCLocalSwiftPackageReference "Packages/KeyboardCore" */;
+			productName = KeyboardCore;
+		};
+		A50000020000000000000004 /* KeyboardUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A50000010000000000000002 /* XCLocalSwiftPackageReference "Packages/KeyboardUI" */;
+			productName = KeyboardUI;
+		};
+/* End XCSwiftPackageProductDependency section */
+
+	};
+	rootObject = A10000010000000000000001 /* Project object */;
+}
