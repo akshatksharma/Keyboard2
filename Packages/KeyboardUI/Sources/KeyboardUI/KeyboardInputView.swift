@@ -1,9 +1,9 @@
 import KeyboardCore
 import UIKit
 
-/// Root UIInputView assigned directly to UIInputViewController.inputView.
+/// Primary keyboard container view mounted inside UIInputViewController.view (and KeyboardInputViewRepresentable).
 /// Conforms to UIInputViewAudioFeedback so UIDevice.current.playInputClick() works natively.
-public final class KeyboardInputView: UIInputView, UIInputViewAudioFeedback {
+public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
     public var enableInputClicksWhenVisible: Bool { true }
 
     public let controller: KeyboardController
@@ -41,8 +41,7 @@ public final class KeyboardInputView: UIInputView, UIInputViewAudioFeedback {
         self.accessoryBar = KeyboardAccessoryBar(controller: controller)
         self.gridView = KeyboardGridView(controller: controller, feedback: feedbackGenerator)
 
-        super.init(frame: CGRect(x: 0, y: 0, width: 393, height: KeyboardLayoutMetrics.portraitPhone.totalHeight), inputViewStyle: .keyboard)
-        allowsSelfSizing = managesOwnHeight
+        super.init(frame: CGRect(x: 0, y: 0, width: 393, height: KeyboardLayoutMetrics.portraitPhone.totalHeight))
         translatesAutoresizingMaskIntoConstraints = !managesOwnHeight
 
         setupHierarchy()
@@ -107,8 +106,17 @@ public final class KeyboardInputView: UIInputView, UIInputViewAudioFeedback {
         }
     }
 
+    public override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil {
+            setNeedsUpdateProperties()
+            setNeedsLayout()
+        }
+    }
+
     public override func layoutSubviews() {
         super.layoutSubviews()
+        guard bounds.width > 0, bounds.height > 0 else { return }
 
         let isCompactHeight = traitCollection.verticalSizeClass == .compact
         let desiredMetrics = KeyboardLayoutMetrics.metrics(

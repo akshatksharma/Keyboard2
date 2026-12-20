@@ -27,8 +27,15 @@ final class KeyboardViewController: UIInputViewController {
             for: .allTouchEvents
         )
 
-        // Assigning self.inputView directly enables UIInputViewAudioFeedback natively.
-        inputView = keyboardInputView
+        // Mount inside UIInputViewController's system-managed view rather than replacing self.inputView
+        // in viewDidLoad, so UIKit sizes the width to the host keyboard container and respects our height constraint.
+        view.addSubview(keyboardInputView)
+        NSLayoutConstraint.activate([
+            keyboardInputView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            keyboardInputView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            keyboardInputView.topAnchor.constraint(equalTo: view.topAnchor),
+            keyboardInputView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
 
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
             self.keyboardController.syncHostContext()

@@ -55,6 +55,7 @@ final class KeyboardGridView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        guard bounds.width > 0, bounds.height > 0 else { return }
 
         // Structural state ONLY: plane, keyboardType, needsGlobeKey, and bounds.
         let layout = KeyboardLayoutProvider.layout(
