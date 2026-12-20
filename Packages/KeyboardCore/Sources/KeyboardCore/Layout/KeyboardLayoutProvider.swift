@@ -47,8 +47,8 @@ public enum KeyboardLayoutProvider {
         keyboardType: KeyboardFieldType,
         needsGlobeKey: Bool
     ) -> [[KeyboardKey]] {
-        let row1 = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].map(symbolKey)
-        let row2 = ["-", "/", ":", ";", "(", ")", "$", "&", "@", "\""].map(symbolKey)
+        let row1 = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].map { symbolKey($0) }
+        let row2 = ["-", "/", ":", ";", "(", ")", "$", "&", "@", "\""].map { symbolKey($0) }
 
         let row3: [KeyboardKey] =
             [planeSwitchKey(target: .symbolic, label: "#+=", width: 1.35)] +
@@ -71,8 +71,8 @@ public enum KeyboardLayoutProvider {
         keyboardType: KeyboardFieldType,
         needsGlobeKey: Bool
     ) -> [[KeyboardKey]] {
-        let row1 = ["[", "]", "{", "}", "#", "%", "^", "*", "+", "="].map(symbolKey)
-        let row2 = ["_", "\\", "|", "~", "<", ">", "€", "£", "¥", "•"].map(symbolKey)
+        let row1 = ["[", "]", "{", "}", "#", "%", "^", "*", "+", "="].map { symbolKey($0) }
+        let row2 = ["_", "\\", "|", "~", "<", ">", "€", "£", "¥", "•"].map { symbolKey($0) }
 
         let row3: [KeyboardKey] =
             [planeSwitchKey(target: .numeric, label: "123", width: 1.35)] +
