@@ -229,10 +229,14 @@ public final class KeyboardController {
         scheduleSuggestionRefresh()
     }
 
-    public func cancelPendingWork() {
-        keyRepeatController.stop()
+    public func cancelPendingSuggestions() {
         suggestionTask?.cancel()
         suggestionTask = nil
+    }
+
+    public func cancelPendingWork() {
+        keyRepeatController.stop()
+        cancelPendingSuggestions()
     }
 
     // MARK: - Private Helpers
@@ -335,7 +339,8 @@ public final class KeyboardController {
 
         let context = documentProxy?.contextBeforeInput ?? ""
         let prefix = TextInputRules.currentWordPrefix(contextBefore: context)
-        guard !prefix.isEmpty else {
+        // Skip 1-char prefixes (huge cold-start UITextChecker completion cost for low value).
+        guard prefix.count >= 2 else {
             if !suggestions.isEmpty { suggestions = [] }
             return
         }
@@ -343,9 +348,9 @@ public final class KeyboardController {
         let provider = suggestionProvider
         suggestionTask = Task { [weak self] in
             do {
-                // Burst-aware debounce: avoids firing synchronous UITextChecker lookups on @MainActor
-                // between rapid keystrokes (~60-140ms apart) while still refreshing promptly on pause.
-                try await Task.sleep(for: .milliseconds(150))
+                // Pause-aware debounce (also cancelled on touch-down): avoids running
+                // synchronous @MainActor UITextChecker queries mid-word while fingers are moving.
+                try await Task.sleep(for: .milliseconds(280))
             } catch {
                 return
             }

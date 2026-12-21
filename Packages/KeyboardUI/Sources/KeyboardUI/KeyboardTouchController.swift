@@ -95,6 +95,9 @@ final class KeyboardTouchController {
         let signpost = KeyboardSignpost.signposter.beginInterval("TouchDown")
         defer { KeyboardSignpost.signposter.endInterval("TouchDown", signpost) }
 
+        // Prevent pending synchronous @MainActor UITextChecker work from firing mid-keypress.
+        controller.cancelPendingSuggestions()
+
         // Sort by hardware timestamp so two thumbs landing in the same 120Hz frame preserve order.
         let sortedTouches = touches.sorted { $0.timestamp < $1.timestamp }
         let nowWall = CACurrentMediaTime()

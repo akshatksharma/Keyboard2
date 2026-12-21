@@ -11,6 +11,10 @@ final class KeyboardViewController: UIInputViewController {
     private var keyboardInputView: KeyboardInputView!
     private var didLoadLexicon = false
 
+    /// Temporarily enabled in TestFlight Release builds while tuning typing feel;
+    /// flip to false before App Store release.
+    private let enableTouchDiagnostics = true
+
     override func viewDidLoad() {
         super.viewDidLoad()
 
@@ -37,14 +41,14 @@ final class KeyboardViewController: UIInputViewController {
             )
         }
 
-        #if DEBUG
-        keyboardInputView.onDebugTraceTap = { [weak self] in
-            self?.copyTouchTraceToPasteboard()
+        if enableTouchDiagnostics {
+            keyboardInputView.onDebugTraceTap = { [weak self] in
+                self?.copyTouchTraceToPasteboard()
+            }
+            keyboardInputView.onDebugTraceLongPress = { [weak self] in
+                self?.dumpTouchTraceIntoTextField()
+            }
         }
-        keyboardInputView.onDebugTraceLongPress = { [weak self] in
-            self?.dumpTouchTraceIntoTextField()
-        }
-        #endif
 
         // Mount inside UIInputViewController's system-managed view rather than replacing self.inputView
         // in viewDidLoad, so UIKit sizes the width to the host keyboard container and respects our height constraint.
@@ -137,7 +141,6 @@ final class KeyboardViewController: UIInputViewController {
         )
     }
 
-    #if DEBUG
     private func copyTouchTraceToPasteboard() {
         let count = keyboardInputView.traceRecorder.entries.count
         guard count > 0 else {
@@ -170,5 +173,4 @@ final class KeyboardViewController: UIInputViewController {
         keyboardInputView.traceRecorder.clear()
         keyboardInputView.showAccessoryStatus("Dumped trace (\(count) events)")
     }
-    #endif
 }
