@@ -21,11 +21,31 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
     private let calloutView = KeyCalloutView()
     private let variantsView = KeyVariantsView()
 
+    private struct PendingHitTest {
+        let timestamp: TimeInterval
+        let wallTime: TimeInterval
+        let pointInGrid: CGPoint
+        let targetDescription: String
+    }
+
     private var heightConstraint: NSLayoutConstraint?
     private var currentMetrics: KeyboardLayoutMetrics = .portraitPhone
     private var globeFrameInGrid: CGRect?
     private var lastHitOtherTimestamp: TimeInterval = -1
     private var lastHitOtherPoint: CGPoint = .zero
+    private var lastGridHitTimestamp: TimeInterval = -1
+    private var lastGridHitPoint: CGPoint = .zero
+    private var pendingGridHits: [PendingHitTest] = []
+
+    public var commitOnTouchDown: Bool {
+        get { gridView.commitOnTouchDown }
+        set { gridView.commitOnTouchDown = newValue }
+    }
+
+    public var showsCallouts: Bool {
+        get { gridView.showsCallouts }
+        set { gridView.showsCallouts = newValue }
+    }
 
     public var onDictationButtonTap: (() -> Void)? {
         didSet {
@@ -82,6 +102,9 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
         self.touchProbe = probe
         controller.traceRecorder = traceRecorder
         gridView.touchProbe = probe
+        gridView.onGridTouchDelivered = { [weak self] timestamp, pointInGrid in
+            self?.markPendingHitMatched(timestamp: timestamp, pointInGrid: pointInGrid)
+        }
         probe.attach(to: self)
 
         setupHierarchy()
@@ -109,20 +132,42 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
             resolved = hit
         }
 
-        if let event, event.type == .touches, resolved !== gridView, bounds.contains(point) {
-            let isDuplicate = abs(event.timestamp - lastHitOtherTimestamp) < 0.001
-                && hypot(point.x - lastHitOtherPoint.x, point.y - lastHitOtherPoint.y) < 0.5
-            if !isDuplicate {
-                lastHitOtherTimestamp = event.timestamp
-                lastHitOtherPoint = point
-                let pointInGrid = convert(point, to: gridView)
-                traceRecorder.record(
-                    kind: .hitOther,
-                    touchID: nil,
-                    timestamp: event.timestamp > 0 ? event.timestamp : CACurrentMediaTime(),
-                    point: pointInGrid,
-                    detail: "target=\(TouchProbeGestureRecognizer.describeView(resolved))"
-                )
+        if let event, event.type == .touches, bounds.contains(point) {
+            let nowWall = CACurrentMediaTime()
+            flushExpiredPendingHits(nowWall: nowWall)
+            let eventTS = event.timestamp > 0 ? event.timestamp : nowWall
+            let pointInGrid = convert(point, to: gridView)
+
+            if resolved === gridView {
+                let isDuplicate = abs(eventTS - lastGridHitTimestamp) < 0.002
+                    && hypot(point.x - lastGridHitPoint.x, point.y - lastGridHitPoint.y) < 1.0
+                if !isDuplicate {
+                    lastGridHitTimestamp = eventTS
+                    lastGridHitPoint = point
+                    traceRecorder.recordHitTestTouch()
+                    pendingGridHits.append(
+                        PendingHitTest(
+                            timestamp: eventTS,
+                            wallTime: nowWall,
+                            pointInGrid: pointInGrid,
+                            targetDescription: "KeyboardGridView"
+                        )
+                    )
+                }
+            } else {
+                let isDuplicate = abs(eventTS - lastHitOtherTimestamp) < 0.002
+                    && hypot(point.x - lastHitOtherPoint.x, point.y - lastHitOtherPoint.y) < 1.0
+                if !isDuplicate {
+                    lastHitOtherTimestamp = eventTS
+                    lastHitOtherPoint = point
+                    traceRecorder.record(
+                        kind: .hitOther,
+                        touchID: nil,
+                        timestamp: eventTS,
+                        point: pointInGrid,
+                        detail: "target=\(TouchProbeGestureRecognizer.describeView(resolved))"
+                    )
+                }
             }
         }
 
@@ -137,6 +182,7 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
         hasFullAccess: Bool? = nil,
         hostContextTail: String? = nil
     ) -> String {
+        flushExpiredPendingHits(nowWall: CACurrentMediaTime())
         let recognizers = TouchProbeGestureRecognizer.describeAncestorRecognizers(from: gridView)
         let viewChain = TouchProbeGestureRecognizer.describeMultiTouchChain(from: gridView)
         return traceRecorder.formattedReport(
@@ -147,6 +193,37 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
             recognizers: recognizers,
             hostContextTail: hostContextTail
         )
+    }
+
+    private func markPendingHitMatched(timestamp: TimeInterval, pointInGrid: CGPoint) {
+        let nowWall = CACurrentMediaTime()
+        if let matchIndex = pendingGridHits.firstIndex(where: {
+            abs($0.timestamp - timestamp) < 0.06
+                && hypot($0.pointInGrid.x - pointInGrid.x, $0.pointInGrid.y - pointInGrid.y) < 28.0
+        }) {
+            pendingGridHits.remove(at: matchIndex)
+        }
+        flushExpiredPendingHits(nowWall: nowWall)
+    }
+
+    private func flushExpiredPendingHits(nowWall: TimeInterval) {
+        guard !pendingGridHits.isEmpty else { return }
+        var remaining: [PendingHitTest] = []
+        remaining.reserveCapacity(pendingGridHits.count)
+        for pending in pendingGridHits {
+            if nowWall - pending.wallTime >= 0.08 {
+                traceRecorder.record(
+                    kind: .unmatchedHit,
+                    touchID: nil,
+                    timestamp: pending.timestamp,
+                    point: pending.pointInGrid,
+                    detail: "target=\(pending.targetDescription) no_touchesBegan_in_80ms"
+                )
+            } else {
+                remaining.append(pending)
+            }
+        }
+        pendingGridHits = remaining
     }
 
     private func setupHierarchy() {

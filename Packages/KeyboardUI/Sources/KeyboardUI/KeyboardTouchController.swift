@@ -7,7 +7,7 @@ import UIKit
 protocol KeyboardTouchControllerDelegate: AnyObject {
     var currentAttributes: [KeyboardKeyLayoutAttributes] { get }
     var gridBounds: CGRect { get }
-    func markTouchDeliveredToGrid(_ touchID: ObjectIdentifier) -> Double?
+    func markTouchDeliveredToGrid(_ touchID: ObjectIdentifier, timestamp: TimeInterval, pointInGrid: CGPoint) -> Double?
     func setKeyPressed(_ keyID: KeyID, pressed: Bool)
     func showCallout(for attributes: KeyboardKeyLayoutAttributes)
     func hideCallout()
@@ -57,9 +57,16 @@ final class KeyboardTouchController {
     private var flushedTouchIDs: Set<ObjectIdentifier> = []
     private var loggedGhostTouchIDs: Set<ObjectIdentifier> = []
 
+    /// Diagnostic A/B flags (configurable in Live Preview).
+    var commitOnTouchDown: Bool = false
+    var showsCallouts: Bool = true
+
     private let trackpadStepPoints: CGFloat = 9.0
-    /// Minimum thumb travel (in points) before retargeting a character key during a fast tap.
-    private let slideHysteresisPoints: CGFloat = 10.0
+    /// Minimum thumb travel (in points) AND dwell time before retargeting a character key.
+    /// Fast taps (<160ms) naturally pre-travel toward the next key in the last ~10ms of lift-off;
+    /// requiring deliberate dwell prevents corrupting correct taps (e.g. l->k, a->s, u->h).
+    private let slideHysteresisPoints: CGFloat = 14.0
+    private let slideMinDwellSeconds: TimeInterval = 0.16
 
     init(
         controller: KeyboardController,
@@ -109,7 +116,7 @@ final class KeyboardTouchController {
             let point = uiTouch.location(in: view)
             let wasTopOvershoot = point.y < 0
             let lagMs = max(0, (nowWall - uiTouch.timestamp) * 1000.0)
-            let gateDelayMs = delegate?.markTouchDeliveredToGrid(id)
+            let gateDelayMs = delegate?.markTouchDeliveredToGrid(id, timestamp: uiTouch.timestamp, pointInGrid: point)
             let coalescedCount = event?.coalescedTouches(for: uiTouch)?.count ?? 1
 
             traceRecorder.recordDeliveryLag(lagMs)
@@ -229,11 +236,21 @@ final class KeyboardTouchController {
                 )
 
             case .space:
-                scheduleSpacebarTrackpad(for: id, startX: point.x)
+                if commitOnTouchDown {
+                    active.mode = .alreadyCommitted
+                    commitTimed(hit.key, timestamp: uiTouch.timestamp)
+                } else {
+                    scheduleSpacebarTrackpad(for: id, startX: point.x)
+                }
 
             case .character, .symbol:
-                delegate?.showCallout(for: hit)
-                if !hit.key.variants.isEmpty {
+                if showsCallouts {
+                    delegate?.showCallout(for: hit)
+                }
+                if commitOnTouchDown {
+                    active.mode = .alreadyCommitted
+                    commitTimed(hit.key, timestamp: uiTouch.timestamp)
+                } else if !hit.key.variants.isEmpty {
                     scheduleVariantsPopup(for: id)
                 }
 
@@ -289,7 +306,10 @@ final class KeyboardTouchController {
                     break
                 }
 
-                // Require deliberate finger travel before retargeting so natural fast-tap thumb roll doesn't misfire.
+                // Require deliberate hold (>=160ms) AND travel before retargeting so fast-tap thumb
+                // lift-off pre-travel toward the next key never corrupts the tapped character.
+                let dwell = uiTouch.timestamp - active.startTimestamp
+                guard dwell >= slideMinDwellSeconds else { continue }
                 let travel = hypot(point.x - active.startPoint.x, point.y - active.startPoint.y)
                 guard travel >= slideHysteresisPoints else { continue }
 
@@ -310,10 +330,10 @@ final class KeyboardTouchController {
                     timestamp: uiTouch.timestamp,
                     point: point,
                     keyID: newHit.key.id,
-                    detail: "from=\(previousID.rawValue) dist=\(String(format: "%.1f", travel))"
+                    detail: "from=\(previousID.rawValue) dist=\(String(format: "%.1f", travel)) dwell=\(String(format: "%.0f", dwell * 1000))ms"
                 )
 
-                if newHit.key.supportsCallout {
+                if newHit.key.supportsCallout && showsCallouts {
                     delegate?.showCallout(for: newHit)
                     if !newHit.key.variants.isEmpty {
                         scheduleVariantsPopup(for: id)
@@ -372,6 +392,7 @@ final class KeyboardTouchController {
 
             switch active.mode {
             case .alreadyCommitted:
+                delegate?.hideCallout()
                 traceRecorder.record(
                     kind: .up,
                     touchID: id,

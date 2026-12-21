@@ -21,6 +21,17 @@ final class KeyboardGridView: UIView {
     private let touchRecognizer = KeyboardTouchGestureRecognizer()
     weak var overlayDelegate: (any KeyboardGridOverlayDelegate)?
     weak var touchProbe: TouchProbeGestureRecognizer?
+    var onGridTouchDelivered: ((TimeInterval, CGPoint) -> Void)?
+
+    var commitOnTouchDown: Bool {
+        get { touchController.commitOnTouchDown }
+        set { touchController.commitOnTouchDown = newValue }
+    }
+
+    var showsCallouts: Bool {
+        get { touchController.showsCallouts }
+        set { touchController.showsCallouts = newValue }
+    }
 
     var metrics: KeyboardLayoutMetrics = .portraitPhone {
         didSet {
@@ -185,8 +196,9 @@ final class KeyboardGridView: UIView {
 extension KeyboardGridView: KeyboardTouchControllerDelegate {
     var gridBounds: CGRect { bounds }
 
-    func markTouchDeliveredToGrid(_ touchID: ObjectIdentifier) -> Double? {
-        touchProbe?.markDeliveredToGrid(touchID: touchID)
+    func markTouchDeliveredToGrid(_ touchID: ObjectIdentifier, timestamp: TimeInterval, pointInGrid: CGPoint) -> Double? {
+        onGridTouchDelivered?(timestamp, pointInGrid)
+        return touchProbe?.markDeliveredToGrid(touchID: touchID)
     }
 
     func setKeyPressed(_ keyID: KeyID, pressed: Bool) {

@@ -14,7 +14,17 @@ final class KeyboardKeyView: UIView {
     private let titleLabel = UILabel()
     private let iconView = UIImageView()
 
+    private static let lowercaseLetterFont = UIFont.systemFont(ofSize: 23, weight: .regular)
+    private static let uppercaseLetterFont = UIFont.systemFont(ofSize: 21, weight: .regular)
+    private static let symbolFont = UIFont.systemFont(ofSize: 21, weight: .regular)
+    private static let actionFont = UIFont.systemFont(ofSize: 16, weight: .medium)
+    private static let regularControlFont = UIFont.systemFont(ofSize: 16, weight: .regular)
+    private static let returnSymbolConfig = UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)
+    private static let controlSymbolConfig = UIImage.SymbolConfiguration(pointSize: 19, weight: .medium)
+
     private(set) var key: KeyboardKey?
+    private var lastAppliedContext: KeyRenderContext?
+    private var lastAppliedKeyID: KeyID?
     private var currentKeyColors: KeyboardTheme.KeyConfiguration?
     private var isPressedState: Bool = false
     private var verticalLabelOffset: CGFloat = 0
@@ -58,12 +68,18 @@ final class KeyboardKeyView: UIView {
     func bind(key: KeyboardKey) {
         if self.key != key {
             self.key = key
+            lastAppliedKeyID = nil
             isPressedState = false
         }
     }
 
     func apply(context: KeyRenderContext) {
         guard let key else { return }
+        if lastAppliedKeyID == key.id, lastAppliedContext == context {
+            return
+        }
+        lastAppliedKeyID = key.id
+        lastAppliedContext = context
 
         let isActiveModifier = (key.action == .shift && context.shift.isShifted)
         let isProminentReturn = (key.action == .return && context.returnKey.isProminent)
@@ -93,15 +109,18 @@ final class KeyboardKeyView: UIView {
             iconView.tintColor = foreground
             iconView.alpha = contentAlpha
 
-            let pointSize: CGFloat = (key.action == .return) ? 17 : 19
-            let symbolConfig = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
+            let symbolConfig = (key.action == .return) ? Self.returnSymbolConfig : Self.controlSymbolConfig
             iconView.image = UIImage(systemName: symbolName, withConfiguration: symbolConfig)
         } else {
             iconView.isHidden = true
             titleLabel.isHidden = false
             titleLabel.textColor = foreground
             titleLabel.alpha = contentAlpha
-            titleLabel.font = font(for: key, shift: context.shift)
+
+            let targetFont = font(for: key, shift: context.shift)
+            if titleLabel.font !== targetFont {
+                titleLabel.font = targetFont
+            }
 
             let title = key.displayTitle(shift: context.shift, returnKey: context.returnKey)
             if titleLabel.text != title {
@@ -135,13 +154,13 @@ final class KeyboardKeyView: UIView {
     private func font(for key: KeyboardKey, shift: ShiftState) -> UIFont {
         switch key.action {
         case .character:
-            UIFont.systemFont(ofSize: shift.isShifted ? 21 : 23, weight: .regular)
+            shift.isShifted ? Self.uppercaseLetterFont : Self.lowercaseLetterFont
         case .symbol:
-            UIFont.systemFont(ofSize: 21, weight: .regular)
+            Self.symbolFont
         case .planeSwitch, .return:
-            UIFont.systemFont(ofSize: 16, weight: .medium)
+            Self.actionFont
         case .space, .shift, .backspace, .globe:
-            UIFont.systemFont(ofSize: 16, weight: .regular)
+            Self.regularControlFont
         }
     }
 }

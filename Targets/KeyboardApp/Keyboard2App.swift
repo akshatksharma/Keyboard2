@@ -1,30 +1,300 @@
 import KeyboardCore
 import KeyboardUI
+import QuartzCore
 import SwiftUI
 import UIKit
 
 @main
-struct Keyboard2App: App {
-    var body: some Scene {
-        WindowGroup {
-            RootTabView()
-        }
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        configurationForConnecting connectingSceneSession: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        let config = UISceneConfiguration(name: "Default Configuration", sessionRole: connectingSceneSession.role)
+        config.delegateClass = SceneDelegate.self
+        return config
+    }
+}
+
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+
+    func scene(
+        _ scene: UIScene,
+        willConnectTo session: UISceneSession,
+        options connectionOptions: UIScene.ConnectionOptions
+    ) {
+        guard let windowScene = scene as? UIWindowScene else { return }
+        let diagnosticWindow = TouchDiagnosticWindow(windowScene: windowScene)
+        diagnosticWindow.rootViewController = UIHostingController(rootView: RootTabView())
+        diagnosticWindow.makeKeyAndVisible()
+        self.window = diagnosticWindow
     }
 }
 
 private struct RootTabView: View {
     var body: some View {
         TabView {
-            Tab("Playground", systemImage: "keyboard") {
-                PlaygroundView()
+            Tab("Touch Lab", systemImage: "waveform.path.ecg") {
+                TouchLabView()
             }
             Tab("Live Preview", systemImage: "paintbrush") {
                 LivePreviewView()
+            }
+            Tab("Playground", systemImage: "keyboard") {
+                PlaygroundView()
             }
             Tab("Setup", systemImage: "gear") {
                 SetupGuideView()
             }
         }
+    }
+}
+
+/// Controlled diagnostic lab:
+/// 1) Bare-Metal Raw Keyboard (zero subviews/recognizers/haptics/callouts/glass) + raw UIWindow.sendEvent counter
+/// 2) System Keyboard vs Keyboard2 A/B Benchmark (autocorrect OFF, per-character timing + gap report)
+private struct TouchLabView: View {
+    private enum Mode: String, CaseIterable, Identifiable {
+        case bareMetal = "Bare-Metal Raw"
+        case benchmark = "System vs KB2 A/B"
+        var id: String { rawValue }
+    }
+
+    @State private var mode: Mode = .bareMetal
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 10) {
+                Picker("Lab Mode", selection: $mode) {
+                    ForEach(Mode.allCases) { m in
+                        Text(m.rawValue).tag(m)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+
+                switch mode {
+                case .bareMetal:
+                    BareMetalLabPane()
+                case .benchmark:
+                    SystemKeyboardBenchmarkPane()
+                }
+            }
+            .padding(.top, 6)
+            .navigationTitle("Touch Lab")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+
+private struct BareMetalLabPane: View {
+    @State private var rawViewRef: RawTouchKeyboardView?
+    @State private var stats = RawTouchKeyboardView.Stats()
+    @State private var copied = false
+
+    private let prompt = "hey my name is akshat and i like to eat salad i think it is really difficult"
+
+    var body: some View {
+        VStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Zero recognizers, zero haptics, zero callouts, zero glass. Compares UIWindow.sendEvent vs UIView.touchesBegan:")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Text("Prompt: \(prompt)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal)
+
+            ScrollView {
+                Text(stats.committedText.isEmpty ? "Type fast on the bare-metal keys below…" : stats.committedText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .foregroundStyle(stats.committedText.isEmpty ? .tertiary : .primary)
+                    .padding(10)
+            }
+            .frame(height: 82)
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal)
+
+            HStack(spacing: 10) {
+                Text("WinDown: \(stats.windowBegan)")
+                Text("ViewDown: \(stats.viewBegan)")
+                Text("WinOnly: \(stats.winOnlyDrops)")
+                    .foregroundStyle(stats.winOnlyDrops > 0 ? .red : .secondary)
+                Text("NilView: \(stats.windowNilView)")
+                    .foregroundStyle(stats.windowNilView > 0 ? .orange : .secondary)
+            }
+            .font(.caption2.monospacedDigit())
+            .foregroundStyle(.secondary)
+
+            HStack(spacing: 8) {
+                Button(copied ? "Copied!" : "Copy Raw Report") {
+                    if let report = rawViewRef?.formattedReport() {
+                        UIPasteboard.general.string = report
+                        copied = true
+                        Task {
+                            try? await Task.sleep(for: .seconds(1.5))
+                            copied = false
+                        }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(stats.windowBegan == 0 && stats.viewBegan == 0)
+
+                Button("Reset") {
+                    rawViewRef?.resetSession()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            Spacer(minLength: 4)
+
+            RawTouchKeyboardRepresentable(
+                onViewReady: { view in
+                    Task { @MainActor in
+                        rawViewRef = view
+                    }
+                },
+                onStatsChanged: { updated in
+                    stats = updated
+                }
+            )
+            .frame(height: KeyboardLayoutMetrics.portraitPhone.gridHeight)
+        }
+    }
+}
+
+private struct SystemKeyboardBenchmarkPane: View {
+    private struct CharEvent {
+        let elapsedMs: Double
+        let deltaMs: Double
+        let inserted: String
+        let totalLength: Int
+    }
+
+    @State private var label: String = "Apple System (Autocorrect OFF)"
+    @State private var text: String = ""
+    @State private var events: [CharEvent] = []
+    @State private var startWall: TimeInterval?
+    @State private var lastWall: TimeInterval?
+    @State private var copied = false
+
+    private let prompt = "hey my name is akshat and i like to eat salad i think it is really difficult"
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Picker("Keyboard Under Test", selection: $label) {
+                Text("Apple System").tag("Apple System (Autocorrect OFF)")
+                Text("Keyboard2").tag("Keyboard2 (Autocorrect OFF)")
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Autocorrection & spell-check are disabled on this field. Type the prompt fast on Apple's keyboard, copy report, then switch keyboards and repeat:")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Text(prompt)
+                    .font(.footnote.monospaced())
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+            }
+            .padding(.horizontal)
+
+            TextEditor(text: $text)
+                .autocorrectionDisabled(true)
+                .textInputAutocapitalization(.never)
+                .font(.body)
+                .frame(height: 110)
+                .padding(6)
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .padding(.horizontal)
+                .onChange(of: text) { oldValue, newValue in
+                    recordEdit(oldValue: oldValue, newValue: newValue)
+                }
+
+            HStack(spacing: 10) {
+                Text("Chars: \(text.count)/\(prompt.count)")
+                Text("Edits: \(events.count)")
+                if let maxGap = events.dropFirst().map(\.deltaMs).max() {
+                    Text(String(format: "MaxIKI: %.0fms", maxGap))
+                }
+            }
+            .font(.caption2.monospacedDigit())
+            .foregroundStyle(.secondary)
+
+            HStack(spacing: 8) {
+                Button(copied ? "Copied!" : "Copy A/B Report") {
+                    UIPasteboard.general.string = formattedBenchmarkReport()
+                    copied = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        copied = false
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(text.isEmpty)
+
+                Button("Reset") {
+                    text = ""
+                    events.removeAll()
+                    startWall = nil
+                    lastWall = nil
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            Spacer()
+        }
+    }
+
+    private func recordEdit(oldValue: String, newValue: String) {
+        let now = CACurrentMediaTime()
+        if startWall == nil {
+            startWall = now
+        }
+        let elapsed = max(0, (now - (startWall ?? now)) * 1000.0)
+        let delta = lastWall.map { max(0, (now - $0) * 1000.0) } ?? 0
+        lastWall = now
+
+        let diff: String
+        if newValue.count >= oldValue.count, newValue.hasPrefix(oldValue) {
+            diff = String(newValue.dropFirst(oldValue.count))
+        } else if oldValue.count > newValue.count, oldValue.hasPrefix(newValue) {
+            diff = "<BS:\(oldValue.count - newValue.count)>"
+        } else {
+            diff = "<EDIT:\(oldValue.count)->\(newValue.count)>"
+        }
+
+        events.append(CharEvent(elapsedMs: elapsed, deltaMs: delta, inserted: diff, totalLength: newValue.count))
+    }
+
+    private func formattedBenchmarkReport() -> String {
+        let ikis = events.dropFirst().map(\.deltaMs).sorted()
+        let p50 = ikis.isEmpty ? 0 : ikis[ikis.count / 2]
+        let p95 = ikis.isEmpty ? 0 : ikis[min(ikis.count - 1, Int(Double(ikis.count - 1) * 0.95))]
+        let maxIKI = ikis.last ?? 0
+
+        var lines: [String] = []
+        lines.append("# Keyboard2 Typing A/B Benchmark (\(label))")
+        lines.append("# prompt: \"\(prompt)\"")
+        lines.append("# actual: \"\(text.replacingOccurrences(of: "\n", with: "\\n"))\"")
+        lines.append(String(format: "# stats: expected=%d actual=%d edits=%d iki_p50=%.1fms iki_p95=%.1fms iki_max=%.1fms", prompt.count, text.count, events.count, p50, p95, maxIKI))
+        let gaps = events.filter { $0.deltaMs >= 200.0 }
+        if !gaps.isEmpty {
+            let summary = gaps.map { String(format: "@%.0fms(+%.0fms '%@')", $0.elapsedMs, $0.deltaMs, $0.inserted) }.joined(separator: ", ")
+            lines.append("# gaps>=200ms: \(summary)")
+        }
+        return lines.joined(separator: "\n")
     }
 }
 
@@ -73,13 +343,18 @@ private struct PlaygroundView: View {
     }
 }
 
-/// Interactive in-app keyboard preview powered by the exact same KeyboardUI + KeyboardCore stack.
+/// Interactive in-app keyboard preview powered by the exact same KeyboardUI + KeyboardCore stack,
+/// with per-subsystem A/B toggles and raw UIWindow.sendEvent comparison.
 private struct LivePreviewView: View {
     @Environment(\.colorScheme) private var systemColorScheme
     @State private var previewBufferText = ""
     @State private var selectedTheme: KeyboardTheme = .system
     @State private var selectedFieldType: KeyboardFieldType = .default
     @State private var suggestionsEnabled: Bool = true
+    @State private var hapticsEnabled: Bool = true
+    @State private var clicksEnabled: Bool = true
+    @State private var calloutsEnabled: Bool = true
+    @State private var commitOnDown: Bool = false
     @State private var controller: KeyboardController?
     @State private var mockProxy: MockTextDocumentProxy?
     @State private var inputViewRef: KeyboardInputView?
@@ -91,34 +366,27 @@ private struct LivePreviewView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Live Buffer (type fast below to test multi-touch)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    ScrollView {
-                        Text(previewBufferText.isEmpty ? "Start typing on the preview keyboard…" : previewBufferText)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .foregroundStyle(previewBufferText.isEmpty ? .tertiary : .primary)
-                            .padding(10)
-                    }
-                    .frame(height: 84)
-                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            VStack(spacing: 8) {
+                ScrollView {
+                    Text(previewBufferText.isEmpty ? "Start typing on the preview keyboard…" : previewBufferText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .foregroundStyle(previewBufferText.isEmpty ? .tertiary : .primary)
+                        .padding(10)
                 }
+                .frame(height: 70)
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
                 .padding(.horizontal)
 
-                // Live multi-touch diagnostics bar
-                VStack(spacing: 6) {
+                // Live multi-touch + window sendEvent diagnostics bar
+                VStack(spacing: 4) {
                     HStack(spacing: 8) {
+                        Text("Win: \(traceSummary.windowBegan)")
+                        Text("Hit: \(traceSummary.hitTestTouches)")
                         Text("Down: \(traceSummary.totalDowns)")
-                        Text("Roll: \(traceSummary.rollovers)")
+                        Text("UnmHit: \(traceSummary.unmatchedHits)")
+                            .foregroundStyle(traceSummary.unmatchedHits > 0 ? .red : .secondary)
                         Text("Probe: \(traceSummary.probeOnly)")
                             .foregroundStyle(traceSummary.probeOnly > 0 ? .purple : .secondary)
-                        Text("Stall: \(traceSummary.stalls)")
-                            .foregroundStyle(traceSummary.stalls > 0 ? .orange : .secondary)
-                        Text("Hitch: \(traceSummary.hitches)")
-                            .foregroundStyle(traceSummary.hitches > 0 ? .red : .secondary)
                     }
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
@@ -135,14 +403,14 @@ private struct LivePreviewView: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
-                        .disabled(traceSummary.totalDowns == 0 && traceSummary.misses == 0 && traceSummary.probeOnly == 0)
+                        .disabled(traceSummary.totalDowns == 0 && traceSummary.windowBegan == 0)
 
                         ShareLink(item: currentTraceReport()) {
                             Label("Share", systemImage: "square.and.arrow.up")
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                        .disabled(traceSummary.totalDowns == 0 && traceSummary.misses == 0 && traceSummary.probeOnly == 0)
+                        .disabled(traceSummary.totalDowns == 0 && traceSummary.windowBegan == 0)
 
                         Button("Reset") {
                             mockProxy?.beforeCursor = ""
@@ -155,6 +423,23 @@ private struct LivePreviewView: View {
                         .controlSize(.small)
                     }
                 }
+                .padding(.horizontal)
+
+                // Compact subsystem A/B toggles for isolating lag/drops
+                VStack(spacing: 4) {
+                    HStack(spacing: 12) {
+                        Toggle("Haptics", isOn: $hapticsEnabled)
+                        Toggle("Clicks", isOn: $clicksEnabled)
+                        Toggle("Callouts", isOn: $calloutsEnabled)
+                    }
+                    HStack(spacing: 12) {
+                        Toggle("Commit Down", isOn: $commitOnDown)
+                        Toggle("Suggestions", isOn: $suggestionsEnabled)
+                    }
+                }
+                .toggleStyle(.button)
+                .font(.caption2)
+                .controlSize(.mini)
                 .padding(.horizontal)
 
                 HStack {
@@ -174,16 +459,16 @@ private struct LivePreviewView: View {
                 }
                 .padding(.horizontal)
 
-                Toggle("UITextChecker Suggestions (A/B test)", isOn: $suggestionsEnabled)
-                    .font(.caption)
-                    .padding(.horizontal)
-
                 Spacer(minLength: 4)
 
                 if let controller {
                     KeyboardInputViewRepresentable(
                         controller: controller,
                         traceRecorder: traceRecorder,
+                        playsHaptics: hapticsEnabled,
+                        playsInputClicks: clicksEnabled,
+                        showsCallouts: calloutsEnabled,
+                        commitOnTouchDown: commitOnDown,
                         onInputViewReady: { inputView in
                             Task { @MainActor in
                                 inputViewRef = inputView
@@ -193,8 +478,9 @@ private struct LivePreviewView: View {
                     .frame(height: KeyboardLayoutMetrics.portraitPhone.totalHeight)
                 }
             }
-            .padding(.top, 8)
+            .padding(.top, 6)
             .navigationTitle("Live Preview")
+            .navigationBarTitleDisplayMode(.inline)
             .onAppear(perform: setupPreviewIfNeeded)
             .onChange(of: selectedTheme) { _, newTheme in
                 themeStore.saveSelectedTheme(newTheme)

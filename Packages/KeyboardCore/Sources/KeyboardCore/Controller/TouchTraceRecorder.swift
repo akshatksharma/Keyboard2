@@ -18,6 +18,7 @@ public final class TouchTraceRecorder {
         case planeSwitch = "PLANE"
         case probeOnly = "PROBE_ONLY"
         case hitOther = "HIT_OTHER"
+        case unmatchedHit = "UNMATCH_HIT"
         case stall = "STALL"
         case hitch = "HITCH"
         case orphanUp = "ORPHAN_UP"
@@ -74,6 +75,10 @@ public final class TouchTraceRecorder {
         public var cancels: Int = 0
         public var probeOnly: Int = 0
         public var hitOther: Int = 0
+        public var hitTestTouches: Int = 0
+        public var unmatchedHits: Int = 0
+        public var windowBegan: Int = 0
+        public var windowNilView: Int = 0
         public var stalls: Int = 0
         public var hitches: Int = 0
         public var orphanUps: Int = 0
@@ -247,6 +252,20 @@ public final class TouchTraceRecorder {
         }
     }
 
+    public func recordHitTestTouch() {
+        guard isEnabled else { return }
+        summary.hitTestTouches += 1
+    }
+
+    public func recordWindowBegan(hasView: Bool) {
+        guard isEnabled else { return }
+        summary.windowBegan += 1
+        if !hasView {
+            summary.windowNilView += 1
+        }
+        onUpdate?(summary)
+    }
+
     public func recordCommittedText(_ text: String) {
         guard isEnabled, !text.isEmpty else { return }
         committedTail.append(text)
@@ -305,6 +324,7 @@ public final class TouchTraceRecorder {
         case .cancel: summary.cancels += 1
         case .probeOnly: summary.probeOnly += 1
         case .hitOther: summary.hitOther += 1
+        case .unmatchedHit: summary.unmatchedHits += 1
         case .stall: summary.stalls += 1
         case .hitch: summary.hitches += 1
         case .orphanUp: summary.orphanUps += 1
@@ -351,7 +371,7 @@ public final class TouchTraceRecorder {
             )
         )
         lines.append(
-            "# summary: downs=\(summary.totalDowns) commits=\(summary.commits) rollovers=\(summary.rollovers) slides=\(summary.slides) misses=\(summary.misses) cancels=\(summary.cancels) probeOnly=\(summary.probeOnly) hitOther=\(summary.hitOther) stalls=\(summary.stalls) hitches=\(summary.hitches) orphanUps=\(summary.orphanUps) ghosts=\(summary.ghostTouches)"
+            "# summary: downs=\(summary.totalDowns) commits=\(summary.commits) rollovers=\(summary.rollovers) slides=\(summary.slides) misses=\(summary.misses) cancels=\(summary.cancels) probeOnly=\(summary.probeOnly) hitTests=\(summary.hitTestTouches) unmatchedHits=\(summary.unmatchedHits) hitOther=\(summary.hitOther) winBegan=\(summary.windowBegan) winNilView=\(summary.windowNilView) stalls=\(summary.stalls) hitches=\(summary.hitches) orphanUps=\(summary.orphanUps) ghosts=\(summary.ghostTouches)"
         )
         lines.append(
             String(
