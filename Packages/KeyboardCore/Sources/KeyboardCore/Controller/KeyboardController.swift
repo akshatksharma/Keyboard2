@@ -828,6 +828,10 @@ public final class KeyboardController {
         if proxy.hasText {
             shadow.sawHasText = true
         }
+        let plainReported = proxy.contextBeforeInput.map(SmartPunctuation.plain) ?? ""
+        if plainReported == shadow.expected {
+            shadow.sawExpected = true
+        }
         shadow.after = proxy.contextAfterInput
         if let docID = proxy.documentIdentifier {
             shadow.documentID = docID
