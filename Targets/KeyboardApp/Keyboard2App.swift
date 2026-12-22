@@ -559,6 +559,12 @@ private struct LivePreviewView: View {
 
         self.mockProxy = proxy
         self.controller = keyboardController
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            MainActor.assumeIsolated {
+                suggestionProvider.warmUp()
+            }
+        }
     }
 }
 

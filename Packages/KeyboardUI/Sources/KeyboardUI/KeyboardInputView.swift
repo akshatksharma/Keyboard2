@@ -3,7 +3,7 @@ import QuartzCore
 import UIKit
 
 /// Primary keyboard container view mounted inside UIInputViewController.view (and KeyboardInputViewRepresentable).
-/// Conforms to UIInputViewAudioFeedback so UIDevice.current.playInputClick() works natively.
+/// Conforms to UIInputViewAudioFeedback so UIDevice.current.playInputClick() also works in previews.
 public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
     public var enableInputClicksWhenVisible: Bool { true }
 
@@ -13,11 +13,12 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
     public let inputModeSwitchButton = UIButton(type: .custom)
 
     private let solidBackdropView = UIView()
-    private let glassBackdropView: UIVisualEffectView
+    /// Lazily created ONLY when `rendersSystemBackdrop == true` (in-app previews); never allocated in extensions.
+    private var glassBackdropView: UIVisualEffectView?
     private let accessoryBar: KeyboardAccessoryBar
     private let gridView: KeyboardGridView
-    private let hitchMonitor: MainThreadHitchMonitor
-    private var touchProbe: TouchProbeGestureRecognizer!
+    private var hitchMonitor: MainThreadHitchMonitor?
+    private var touchProbe: TouchProbeGestureRecognizer?
     private let calloutView = KeyCalloutView()
     private let variantsView = KeyVariantsView()
 
@@ -30,12 +31,16 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
 
     private var heightConstraint: NSLayoutConstraint?
     private var currentMetrics: KeyboardLayoutMetrics = .portraitPhone
+    private var preferredUnfittedMetrics: KeyboardLayoutMetrics = .portraitPhone
     private var globeFrameInGrid: CGRect?
     private var lastHitOtherTimestamp: TimeInterval = -1
     private var lastHitOtherPoint: CGPoint = .zero
     private var lastGridHitTimestamp: TimeInterval = -1
     private var lastGridHitPoint: CGPoint = .zero
     private var pendingGridHits: [PendingHitTest] = []
+
+    /// Active-typing rim guard height (pt) stolen from the bottom of the suggestion strip for Row 1.
+    private static let activeTypingStripRimPoints: CGFloat = 8.0
 
     public var commitOnTouchDown: Bool {
         get { gridView.commitOnTouchDown }
@@ -45,6 +50,17 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
     public var showsCallouts: Bool {
         get { gridView.showsCallouts }
         set { gridView.showsCallouts = newValue }
+    }
+
+    /// Runtime switch enabling/disabling 120Hz hitch monitoring, window touch probing, and trace recording.
+    /// When `false`, zero CADisplayLink or diagnostic observer overhead runs.
+    public var diagnosticsEnabled: Bool {
+        get { traceRecorder.isEnabled }
+        set {
+            guard traceRecorder.isEnabled != newValue else { return }
+            traceRecorder.isEnabled = newValue
+            syncDiagnosticsLifecycle()
+        }
     }
 
     public var onDictationButtonTap: (() -> Void)? {
@@ -71,7 +87,7 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
     public init(
         controller: KeyboardController,
         feedbackGenerator: KeyboardFeedbackGenerator = KeyboardFeedbackGenerator(),
-        traceRecorder: TouchTraceRecorder = TouchTraceRecorder(),
+        traceRecorder: TouchTraceRecorder = TouchTraceRecorder(isEnabled: false),
         managesOwnHeight: Bool = true,
         rendersSystemBackdrop: Bool = false
     ) {
@@ -80,34 +96,28 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
         self.traceRecorder = traceRecorder
         self.managesOwnHeight = managesOwnHeight
         self.rendersSystemBackdrop = rendersSystemBackdrop
-        self.glassBackdropView = UIVisualEffectView(effect: UIGlassEffect())
         self.accessoryBar = KeyboardAccessoryBar(controller: controller, traceRecorder: traceRecorder)
         self.gridView = KeyboardGridView(
             controller: controller,
             feedback: feedbackGenerator,
             traceRecorder: traceRecorder
         )
-        self.hitchMonitor = MainThreadHitchMonitor(traceRecorder: traceRecorder)
 
         super.init(frame: CGRect(x: 0, y: 0, width: 393, height: KeyboardLayoutMetrics.portraitPhone.totalHeight))
         backgroundColor = .clear
         isMultipleTouchEnabled = true
         translatesAutoresizingMaskIntoConstraints = !managesOwnHeight
 
-        let probe = TouchProbeGestureRecognizer(
-            traceRecorder: traceRecorder,
-            keyboardInputView: self,
-            gridCoordinateView: self.gridView
-        )
-        self.touchProbe = probe
         controller.traceRecorder = traceRecorder
-        gridView.touchProbe = probe
+        accessoryBar.onSuggestionSelectedFeedback = { [weak self] in
+            self?.feedbackGenerator.keyPressed()
+        }
         gridView.onGridTouchDelivered = { [weak self] timestamp, pointInGrid in
             self?.markPendingHitMatched(timestamp: timestamp, pointInGrid: pointInGrid)
         }
-        probe.attach(to: self)
 
         setupHierarchy()
+        syncDiagnosticsLifecycle()
     }
 
     @available(*, unavailable)
@@ -115,60 +125,41 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// Re-attaches the passive touch probe to a higher ancestor view (such as UIInputViewController.view);
-    /// once moved into a window, didMoveToWindow automatically promotes it to window-level capture.
+    /// Re-attaches the passive touch probe to a higher ancestor view when diagnostics are enabled.
     public func installRootTouchProbe(on rootView: UIView) {
-        touchProbe.attach(to: window ?? rootView)
+        guard traceRecorder.isEnabled else { return }
+        ensureDiagnosticsObjects()
+        touchProbe?.attach(to: window ?? rootView)
     }
 
-    /// Routes empty-slot touches just above the top key row (within 16pt) down into gridView
-    /// so fast high taps on Q..P aren't dropped by the accessory bar.
+    /// Releases transient symbol caches on memory pressure.
+    public func handleMemoryWarning() {
+        gridView.purgeCaches()
+        feedbackGenerator.tearDown()
+    }
+
+    /// Routes active-typing bottom-8pt strip rim touches AND empty-slot touches above Row 1
+    /// straight into `gridView` so fast high taps on Q..P never misfire on suggestions or drop.
     public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        let hit = super.hitTest(point, with: event)
         let resolved: UIView?
-        if hit === self, point.y >= gridView.frame.minY - 16, bounds.contains(point) {
+        if bounds.contains(point),
+           gridView.isActivelyTyping,
+           point.y < gridView.frame.minY,
+           point.y >= gridView.frame.minY - Self.activeTypingStripRimPoints {
+            // While actively typing (<120ms since last key touch or key held), the bottom 8pt
+            // of the suggestion bar belongs to Row 1 even over visible suggestion buttons.
             resolved = gridView
         } else {
-            resolved = hit
+            let hit = super.hitTest(point, with: event)
+            if hit === self, point.y >= gridView.frame.minY - 16, bounds.contains(point) {
+                resolved = gridView
+            } else {
+                resolved = hit
+            }
         }
 
-        if let event, event.type == .touches, bounds.contains(point) {
-            let nowWall = CACurrentMediaTime()
-            flushExpiredPendingHits(nowWall: nowWall)
-            let eventTS = event.timestamp > 0 ? event.timestamp : nowWall
-            let pointInGrid = convert(point, to: gridView)
-
-            if resolved === gridView {
-                let isDuplicate = abs(eventTS - lastGridHitTimestamp) < 0.002
-                    && hypot(point.x - lastGridHitPoint.x, point.y - lastGridHitPoint.y) < 1.0
-                if !isDuplicate {
-                    lastGridHitTimestamp = eventTS
-                    lastGridHitPoint = point
-                    traceRecorder.recordHitTestTouch()
-                    pendingGridHits.append(
-                        PendingHitTest(
-                            timestamp: eventTS,
-                            wallTime: nowWall,
-                            pointInGrid: pointInGrid,
-                            targetDescription: "KeyboardGridView"
-                        )
-                    )
-                }
-            } else {
-                let isDuplicate = abs(eventTS - lastHitOtherTimestamp) < 0.002
-                    && hypot(point.x - lastHitOtherPoint.x, point.y - lastHitOtherPoint.y) < 1.0
-                if !isDuplicate {
-                    lastHitOtherTimestamp = eventTS
-                    lastHitOtherPoint = point
-                    traceRecorder.record(
-                        kind: .hitOther,
-                        touchID: nil,
-                        timestamp: eventTS,
-                        point: pointInGrid,
-                        detail: "target=\(TouchProbeGestureRecognizer.describeView(resolved))"
-                    )
-                }
-            }
+        if traceRecorder.isEnabled, let event, event.type == .touches, bounds.contains(point) {
+            recordHitTestDiagnostics(point: point, event: event, resolved: resolved)
         }
 
         return resolved
@@ -195,7 +186,79 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
         )
     }
 
+    private func ensureDiagnosticsObjects() {
+        if hitchMonitor == nil {
+            hitchMonitor = MainThreadHitchMonitor(traceRecorder: traceRecorder)
+        }
+        if touchProbe == nil {
+            let probe = TouchProbeGestureRecognizer(
+                traceRecorder: traceRecorder,
+                keyboardInputView: self,
+                gridCoordinateView: gridView
+            )
+            touchProbe = probe
+            gridView.touchProbe = probe
+        }
+    }
+
+    private func syncDiagnosticsLifecycle() {
+        if traceRecorder.isEnabled {
+            ensureDiagnosticsObjects()
+            if let window {
+                touchProbe?.attach(to: window)
+                hitchMonitor?.start()
+            } else {
+                touchProbe?.attach(to: self)
+            }
+        } else {
+            hitchMonitor?.stop()
+            touchProbe?.detach()
+            gridView.touchProbe = nil
+            pendingGridHits.removeAll(keepingCapacity: false)
+        }
+    }
+
+    private func recordHitTestDiagnostics(point: CGPoint, event: UIEvent, resolved: UIView?) {
+        let nowWall = CACurrentMediaTime()
+        flushExpiredPendingHits(nowWall: nowWall)
+        let eventTS = event.timestamp > 0 ? event.timestamp : nowWall
+        let pointInGrid = convert(point, to: gridView)
+
+        if resolved === gridView {
+            let isDuplicate = abs(eventTS - lastGridHitTimestamp) < 0.002
+                && hypot(point.x - lastGridHitPoint.x, point.y - lastGridHitPoint.y) < 1.0
+            if !isDuplicate {
+                lastGridHitTimestamp = eventTS
+                lastGridHitPoint = point
+                traceRecorder.recordHitTestTouch()
+                pendingGridHits.append(
+                    PendingHitTest(
+                        timestamp: eventTS,
+                        wallTime: nowWall,
+                        pointInGrid: pointInGrid,
+                        targetDescription: "KeyboardGridView"
+                    )
+                )
+            }
+        } else {
+            let isDuplicate = abs(eventTS - lastHitOtherTimestamp) < 0.002
+                && hypot(point.x - lastHitOtherPoint.x, point.y - lastHitOtherPoint.y) < 1.0
+            if !isDuplicate {
+                lastHitOtherTimestamp = eventTS
+                lastHitOtherPoint = point
+                traceRecorder.record(
+                    kind: .hitOther,
+                    touchID: nil,
+                    timestamp: eventTS,
+                    point: pointInGrid,
+                    detail: "target=\(TouchProbeGestureRecognizer.describeView(resolved))"
+                )
+            }
+        }
+    }
+
     private func markPendingHitMatched(timestamp: TimeInterval, pointInGrid: CGPoint) {
+        guard traceRecorder.isEnabled else { return }
         let nowWall = CACurrentMediaTime()
         if let matchIndex = pendingGridHits.firstIndex(where: {
             abs($0.timestamp - timestamp) < 0.06
@@ -228,9 +291,14 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
 
     private func setupHierarchy() {
         solidBackdropView.isUserInteractionEnabled = false
-        glassBackdropView.isUserInteractionEnabled = false
         addSubview(solidBackdropView)
-        addSubview(glassBackdropView)
+
+        if rendersSystemBackdrop {
+            let glass = UIVisualEffectView(effect: UIGlassEffect())
+            glass.isUserInteractionEnabled = false
+            addSubview(glass)
+            glassBackdropView = glass
+        }
 
         addSubview(accessoryBar)
 
@@ -273,12 +341,12 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
             // rounded-top Liquid Glass sheet behind our view AND the bottom chin.
             // Only render our own UIGlassEffect backdrop inside in-app previews.
             solidBackdropView.isHidden = true
-            glassBackdropView.isHidden = !rendersSystemBackdrop
-            if rendersSystemBackdrop {
+            if let glassBackdropView {
+                glassBackdropView.isHidden = false
                 glassBackdropView.contentView.backgroundColor = palette.backdrop.uiColor.withAlphaComponent(0.35)
             }
         } else {
-            glassBackdropView.isHidden = true
+            glassBackdropView?.isHidden = true
             solidBackdropView.isHidden = false
             solidBackdropView.backgroundColor = palette.backdrop.uiColor
         }
@@ -287,16 +355,19 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
     public override func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)
         if newWindow == nil {
-            hitchMonitor.stop()
-            touchProbe.detach()
+            hitchMonitor?.stop()
+            touchProbe?.detach()
         }
     }
 
     public override func didMoveToWindow() {
         super.didMoveToWindow()
         if let window {
-            touchProbe.attach(to: window)
-            hitchMonitor.start()
+            if traceRecorder.isEnabled {
+                ensureDiagnosticsObjects()
+                touchProbe?.attach(to: window)
+                hitchMonitor?.start()
+            }
             setNeedsUpdateProperties()
             setNeedsLayout()
         }
@@ -307,18 +378,30 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
         guard bounds.width > 0, bounds.height > 0 else { return }
 
         let isCompactHeight = traitCollection.verticalSizeClass == .compact
-        let desiredMetrics = KeyboardLayoutMetrics.metrics(
+        let screenSize = window?.windowScene?.screen.bounds.size
+        let preferredMetrics = KeyboardLayoutMetrics.metrics(
             forWidth: bounds.width,
-            isCompactHeight: isCompactHeight
+            isCompactHeight: isCompactHeight,
+            screenSize: screenSize
         )
-        if desiredMetrics != currentMetrics {
-            currentMetrics = desiredMetrics
-            gridView.metrics = desiredMetrics
-            heightConstraint?.constant = desiredMetrics.totalHeight
+        if preferredMetrics != preferredUnfittedMetrics {
+            preferredUnfittedMetrics = preferredMetrics
+            if let heightConstraint, heightConstraint.constant != preferredMetrics.totalHeight {
+                UIView.performWithoutAnimation {
+                    heightConstraint.constant = preferredMetrics.totalHeight
+                }
+            }
+        }
+
+        // If the host grants less height than requested (e.g. Spotlight), scale cleanly so Row 4 never clips.
+        let effectiveMetrics = preferredMetrics.fitted(toHeight: bounds.height)
+        if effectiveMetrics != currentMetrics {
+            currentMetrics = effectiveMetrics
+            gridView.metrics = effectiveMetrics
         }
 
         solidBackdropView.frame = bounds
-        glassBackdropView.frame = bounds
+        glassBackdropView?.frame = bounds
 
         accessoryBar.frame = CGRect(
             x: 0,
@@ -354,8 +437,9 @@ extension KeyboardInputView: KeyboardGridOverlayDelegate {
     }
 
     func gridView(_ gridView: KeyboardGridView, showCalloutText text: String, anchorFrameInGrid: CGRect) {
-        let signpost = KeyboardSignpost.signposter.beginInterval("Callout")
-        let start = CACurrentMediaTime()
+        let traceEnabled = traceRecorder.isEnabled
+        let signpost = traceEnabled ? KeyboardSignpost.signposter.beginInterval("Callout") : nil
+        let start = traceEnabled ? CACurrentMediaTime() : 0
         let anchorInSelf = gridView.convert(anchorFrameInGrid, to: self)
         calloutView.show(
             text: text,
@@ -364,9 +448,11 @@ extension KeyboardInputView: KeyboardGridOverlayDelegate {
             theme: controller.theme,
             colorScheme: controller.colorScheme
         )
-        let durationMs = (CACurrentMediaTime() - start) * 1000.0
-        KeyboardSignpost.signposter.endInterval("Callout", signpost)
-        traceRecorder.recordLatency(category: .callout, durationMs: durationMs, timestamp: start, detail: "show")
+        if let signpost {
+            let durationMs = (CACurrentMediaTime() - start) * 1000.0
+            KeyboardSignpost.signposter.endInterval("Callout", signpost)
+            traceRecorder.recordLatency(category: .callout, durationMs: durationMs, timestamp: start, detail: "show")
+        }
     }
 
     func gridViewHideCallout(_ gridView: KeyboardGridView) {

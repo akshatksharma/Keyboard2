@@ -19,13 +19,31 @@ public protocol TextSuggestionProviding: Sendable {
     ) async -> [TextSuggestion]
 }
 
-public struct EmptySuggestionProvider: TextSuggestionProviding {
-    public init() {}
+/// Synchronous, thread-safe suggestion provider that `KeyboardController` runs off the main thread
+/// via `SuggestionWorker` without spawning per-keystroke Swift Tasks or blocking UI updates.
+public protocol SyncTextSuggestionProviding: TextSuggestionProviding {
+    func suggestionsSync(
+        for prefix: String,
+        contextBefore: String
+    ) -> [TextSuggestion]
+}
 
-    public func suggestions(
+public extension SyncTextSuggestionProviding {
+    func suggestions(
         for prefix: String,
         contextBefore: String
     ) async -> [TextSuggestion] {
+        suggestionsSync(for: prefix, contextBefore: contextBefore)
+    }
+}
+
+public struct EmptySuggestionProvider: SyncTextSuggestionProviding {
+    public init() {}
+
+    public func suggestionsSync(
+        for prefix: String,
+        contextBefore: String
+    ) -> [TextSuggestion] {
         []
     }
 }

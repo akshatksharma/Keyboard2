@@ -14,13 +14,20 @@ final class KeyboardKeyView: UIView {
     private let titleLabel = UILabel()
     private let iconView = UIImageView()
 
-    private static let lowercaseLetterFont = UIFont.systemFont(ofSize: 23, weight: .regular)
-    private static let uppercaseLetterFont = UIFont.systemFont(ofSize: 21, weight: .regular)
-    private static let symbolFont = UIFont.systemFont(ofSize: 21, weight: .regular)
-    private static let actionFont = UIFont.systemFont(ofSize: 16, weight: .medium)
-    private static let regularControlFont = UIFont.systemFont(ofSize: 16, weight: .regular)
-    private static let returnSymbolConfig = UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)
-    private static let controlSymbolConfig = UIImage.SymbolConfiguration(pointSize: 19, weight: .medium)
+    private struct SymbolCacheKey: Hashable {
+        let name: String
+        let isReturn: Bool
+    }
+
+    private static var symbolImageCache: [SymbolCacheKey: UIImage] = [:]
+
+    private static let lowercaseLetterFont = UIFont.systemFont(ofSize: 24.5, weight: .regular)
+    private static let uppercaseLetterFont = UIFont.systemFont(ofSize: 21.0, weight: UIFont.Weight(rawValue: 0.12))
+    private static let symbolFont = UIFont.systemFont(ofSize: 21.5, weight: UIFont.Weight(rawValue: 0.08))
+    private static let actionFont = UIFont.systemFont(ofSize: 17.0, weight: .medium)
+    private static let regularControlFont = UIFont.systemFont(ofSize: 16.5, weight: .regular)
+    private static let returnSymbolConfig = UIImage.SymbolConfiguration(pointSize: 18, weight: .medium)
+    private static let controlSymbolConfig = UIImage.SymbolConfiguration(pointSize: 19, weight: .regular)
 
     private(set) var key: KeyboardKey?
     private var lastAppliedContext: KeyRenderContext?
@@ -28,6 +35,8 @@ final class KeyboardKeyView: UIView {
     private var currentKeyColors: KeyboardTheme.KeyConfiguration?
     private var isPressedState: Bool = false
     private var verticalLabelOffset: CGFloat = 0
+    private var lastShadowSize: CGSize = .zero
+    private var lastShadowRadius: CGFloat = -1
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -55,14 +64,45 @@ final class KeyboardKeyView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        // Cache shadowPath so Core Animation never re-rasterizes shadows dynamically.
+        updateShadowPathIfNeeded()
+
+        let targetTitleFrame = bounds.insetBy(dx: 2, dy: 0).offsetBy(dx: 0, dy: verticalLabelOffset)
+        if titleLabel.frame != targetTitleFrame {
+            titleLabel.frame = targetTitleFrame
+        }
+        if iconView.frame != bounds {
+            iconView.frame = bounds
+        }
+    }
+
+    static func purgeSymbolCache() {
+        symbolImageCache.removeAll()
+    }
+
+    private func updateShadowPathIfNeeded() {
+        let size = bounds.size
+        let radius = layer.cornerRadius
+        guard size.width > 0, size.height > 0 else { return }
+        guard size != lastShadowSize || radius != lastShadowRadius else { return }
+        lastShadowSize = size
+        lastShadowRadius = radius
         layer.shadowPath = UIBezierPath(
             roundedRect: bounds,
-            cornerRadius: layer.cornerRadius
+            cornerRadius: radius
         ).cgPath
+    }
 
-        titleLabel.frame = bounds.insetBy(dx: 2, dy: 0).offsetBy(dx: 0, dy: verticalLabelOffset)
-        iconView.frame = bounds
+    private static func cachedSymbol(named name: String, isReturn: Bool) -> UIImage? {
+        let key = SymbolCacheKey(name: name, isReturn: isReturn)
+        if let cached = symbolImageCache[key] {
+            return cached
+        }
+        let config = isReturn ? returnSymbolConfig : controlSymbolConfig
+        guard let image = UIImage(systemName: name, withConfiguration: config) else {
+            return nil
+        }
+        symbolImageCache[key] = image
+        return image
     }
 
     func bind(key: KeyboardKey) {
@@ -94,7 +134,7 @@ final class KeyboardKeyView: UIView {
 
         if layer.cornerRadius != context.theme.keyCornerRadius {
             layer.cornerRadius = context.theme.keyCornerRadius
-            layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: layer.cornerRadius).cgPath
+            updateShadowPathIfNeeded()
         }
 
         layer.backgroundColor = (isPressedState ? colors.pressedBackground : colors.background).uiColor.cgColor
@@ -104,18 +144,20 @@ final class KeyboardKeyView: UIView {
         let foreground = colors.foreground.uiColor
 
         if let symbolName = key.systemImageName(shift: context.shift, returnKey: context.returnKey) {
-            titleLabel.isHidden = true
-            iconView.isHidden = false
+            if !titleLabel.isHidden { titleLabel.isHidden = true }
+            if iconView.isHidden { iconView.isHidden = false }
             iconView.tintColor = foreground
-            iconView.alpha = contentAlpha
+            if iconView.alpha != contentAlpha { iconView.alpha = contentAlpha }
 
-            let symbolConfig = (key.action == .return) ? Self.returnSymbolConfig : Self.controlSymbolConfig
-            iconView.image = UIImage(systemName: symbolName, withConfiguration: symbolConfig)
+            let image = Self.cachedSymbol(named: symbolName, isReturn: key.action == .return)
+            if iconView.image !== image {
+                iconView.image = image
+            }
         } else {
-            iconView.isHidden = true
-            titleLabel.isHidden = false
+            if !iconView.isHidden { iconView.isHidden = true }
+            if titleLabel.isHidden { titleLabel.isHidden = false }
             titleLabel.textColor = foreground
-            titleLabel.alpha = contentAlpha
+            if titleLabel.alpha != contentAlpha { titleLabel.alpha = contentAlpha }
 
             let targetFont = font(for: key, shift: context.shift)
             if titleLabel.font !== targetFont {
@@ -127,10 +169,13 @@ final class KeyboardKeyView: UIView {
                 titleLabel.text = title
             }
 
-            // Subtle optical centering for lowercase letters without triggering layoutSubviews.
-            let desiredOffset: CGFloat = if case .character = key.action, !context.shift.isShifted {
+            // Optical vertical centering matching Apple's iOS 26/27 keycaps without triggering layoutSubviews.
+            let desiredOffset: CGFloat = switch key.action {
+            case .character:
+                context.shift.isShifted ? -1.0 : -2.0
+            case .symbol:
                 -1.0
-            } else {
+            default:
                 0.0
             }
             if verticalLabelOffset != desiredOffset {

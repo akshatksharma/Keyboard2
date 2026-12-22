@@ -27,6 +27,21 @@ final class UITextDocumentProxyAdapter: TextDocumentProxying {
         proxy?.selectedText
     }
 
+    var hasText: Bool {
+        proxy?.hasText ?? false
+    }
+
+    /// Reads `UITextDocumentProxy.documentIdentifier` safely via KVC.
+    /// UIKit declares it non-optional, but the extension proxy can return nil early on (e.g. `viewDidLoad`),
+    /// which would trap if accessed directly as Swift's `UUID`.
+    var documentIdentifier: UUID? {
+        guard let object = proxy as? NSObject,
+              object.responds(to: NSSelectorFromString("documentIdentifier")) else {
+            return nil
+        }
+        return object.value(forKey: "documentIdentifier") as? UUID
+    }
+
     var traits: TextInputTraits {
         guard let proxy else { return .default }
 
@@ -40,12 +55,19 @@ final class UITextDocumentProxyAdapter: TextDocumentProxying {
         @unknown default: fallbackScheme
         }
 
+        let smartQuotesEnabled = (proxy.smartQuotesType ?? .default) != .no
+        let smartDashesEnabled = (proxy.smartDashesType ?? .default) != .no
+
         return TextInputTraits(
             keyboardType: mapKeyboardType(proxy.keyboardType ?? .default),
             returnKeyType: mapReturnKeyType(proxy.returnKeyType ?? .default),
             autocapitalizationRule: mapAutocapitalization(proxy.autocapitalizationType ?? .sentences),
             autocorrectionEnabled: (proxy.autocorrectionType ?? .default) != .no,
-            colorScheme: colorScheme
+            colorScheme: colorScheme,
+            smartQuotesEnabled: smartQuotesEnabled,
+            smartDashesEnabled: smartDashesEnabled,
+            isSecureTextEntry: proxy.isSecureTextEntry ?? false,
+            enablesReturnKeyAutomatically: proxy.enablesReturnKeyAutomatically ?? false
         )
     }
 

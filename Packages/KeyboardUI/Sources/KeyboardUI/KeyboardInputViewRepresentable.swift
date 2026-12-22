@@ -49,20 +49,36 @@ public struct KeyboardInputViewRepresentable: UIViewRepresentable {
     }
 
     public func updateUIView(_ uiView: KeyboardInputView, context: Context) {
-        applyFlags(to: uiView)
+        let didChange = applyFlags(to: uiView)
         uiView.onDictationButtonTap = onDictationTap
-        TouchWindowMonitor.shared.attach(targetView: uiView, traceRecorder: traceRecorder)
-        uiView.setNeedsUpdateProperties()
+        if didChange {
+            uiView.setNeedsUpdateProperties()
+        }
     }
 
     public static func dismantleUIView(_ uiView: KeyboardInputView, coordinator: ()) {
         TouchWindowMonitor.shared.detach(targetView: uiView)
     }
 
-    private func applyFlags(to inputView: KeyboardInputView) {
-        inputView.feedbackGenerator.playsHaptics = playsHaptics
-        inputView.feedbackGenerator.playsInputClicks = playsInputClicks
-        inputView.showsCallouts = showsCallouts
-        inputView.commitOnTouchDown = commitOnTouchDown
+    @discardableResult
+    private func applyFlags(to inputView: KeyboardInputView) -> Bool {
+        var changed = false
+        if inputView.feedbackGenerator.playsHaptics != playsHaptics {
+            inputView.feedbackGenerator.playsHaptics = playsHaptics
+            changed = true
+        }
+        if inputView.feedbackGenerator.playsInputClicks != playsInputClicks {
+            inputView.feedbackGenerator.playsInputClicks = playsInputClicks
+            changed = true
+        }
+        if inputView.showsCallouts != showsCallouts {
+            inputView.showsCallouts = showsCallouts
+            changed = true
+        }
+        if inputView.commitOnTouchDown != commitOnTouchDown {
+            inputView.commitOnTouchDown = commitOnTouchDown
+            changed = true
+        }
+        return changed
     }
 }

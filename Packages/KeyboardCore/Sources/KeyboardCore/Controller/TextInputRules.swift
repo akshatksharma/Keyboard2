@@ -43,13 +43,15 @@ public enum TextInputRules {
         threshold: TimeInterval = 0.45
     ) -> Bool {
         guard elapsedSinceLastSpace <= threshold else { return false }
-        guard fieldType != .url, fieldType != .emailAddress else { return false }
+        guard fieldType.takesWords else { return false }
         guard let contextBefore, contextBefore.count >= 2 else { return false }
         guard contextBefore.hasSuffix(" ") else { return false }
 
         let beforeSpaceIndex = contextBefore.index(before: contextBefore.endIndex)
         let charBeforeSpace = contextBefore[contextBefore.index(before: beforeSpaceIndex)]
-        return charBeforeSpace.isLetter || charBeforeSpace.isNumber
+        return charBeforeSpace.isLetter
+            || charBeforeSpace.isNumber
+            || SmartPunctuation.closingWrappers.contains(charBeforeSpace)
     }
 
     /// Computes how many characters to delete to remove the trailing word (plus any trailing spaces).
@@ -93,6 +95,47 @@ public enum TextInputRules {
         return max(1, count)
     }
 
+    /// Computes Option-Delete word-swipe deletion length: consumes trailing spaces/punctuation
+    /// together with the preceding word token (e.g. `"Hello, world. "` -> `"world. "`).
+    /// Returns nil when nothing exists before the cursor.
+    public static func deleteSwipeWordLength(contextBefore: String?) -> Int? {
+        guard let contextBefore, !contextBefore.isEmpty else { return nil }
+
+        var count = 0
+        var index = contextBefore.endIndex
+
+        while index > contextBefore.startIndex {
+            let prev = contextBefore.index(before: index)
+            if !isDeleteSwipeWordChar(contextBefore[prev]) {
+                index = prev
+                count += 1
+            } else {
+                break
+            }
+        }
+        while index > contextBefore.startIndex {
+            let prev = contextBefore.index(before: index)
+            if isDeleteSwipeWordChar(contextBefore[prev]) {
+                index = prev
+                count += 1
+            } else {
+                break
+            }
+        }
+
+        return count > 0 ? count : nil
+    }
+
+    private static func isDeleteSwipeWordChar(_ character: Character) -> Bool {
+        if character.isLetter || character.isNumber || character == "_" {
+            return true
+        }
+        if character == "'" || character == "\u{2019}" {
+            return true
+        }
+        return character.unicodeScalars.first?.properties.isEmojiPresentation == true
+    }
+
     /// Extracts the current word fragment immediately before the cursor for autocomplete.
     public static func currentWordPrefix(contextBefore: String?) -> String {
         guard let contextBefore, !contextBefore.isEmpty else { return "" }
@@ -104,7 +147,7 @@ public enum TextInputRules {
         while start > contextBefore.startIndex {
             let prev = contextBefore.index(before: start)
             let char = contextBefore[prev]
-            if char.isLetter || char == "'" || char == "’" || char == "-" {
+            if char.isLetter || char == "'" || char == "\u{2019}" || char == "-" {
                 start = prev
             } else {
                 break
@@ -113,15 +156,19 @@ public enum TextInputRules {
         return String(contextBefore[start...])
     }
 
-    /// Matches iOS behavior: pressing Space from numeric/symbolic planes returns to alphabetic.
+    /// Matches iOS behavior: pressing Space, Return, or apostrophe from numeric/symbolic planes returns to alphabetic.
     public static func shouldReturnToAlphabetic(
         afterCommitting action: KeyboardKey.Action,
         currentPlane: KeyboardPlane
     ) -> Bool {
         guard currentPlane != .alphabetic else { return false }
-        if case .space = action {
+        switch action {
+        case .space, .return:
             return true
+        case let .symbol(value):
+            return value == "'" || value == "\u{2019}"
+        default:
+            return false
         }
-        return false
     }
 }

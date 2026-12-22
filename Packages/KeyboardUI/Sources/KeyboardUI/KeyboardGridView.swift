@@ -33,6 +33,10 @@ final class KeyboardGridView: UIView {
         set { touchController.showsCallouts = newValue }
     }
 
+    var isActivelyTyping: Bool {
+        touchController.isActivelyTyping
+    }
+
     var metrics: KeyboardLayoutMetrics = .portraitPhone {
         didSet {
             if metrics != oldValue {
@@ -48,6 +52,11 @@ final class KeyboardGridView: UIView {
 
     private var lastLayout: [[KeyboardKey]] = []
     private var lastLaidOutBounds: CGRect = .zero
+
+    // Apple-matched visual linger timers (45 ms character callout/keycap, 60 ms function keys).
+    private var lingeringCharacterKeyID: KeyID?
+    private var characterLingerWork: DispatchWorkItem?
+    private var functionLingerWork: [KeyID: DispatchWorkItem] = [:]
 
     init(
         controller: KeyboardController,
@@ -107,8 +116,9 @@ final class KeyboardGridView: UIView {
             return
         }
 
-        let signpost = KeyboardSignpost.signposter.beginInterval("GridLayout")
-        let start = CACurrentMediaTime()
+        let traceEnabled = traceRecorder.isEnabled
+        let signpost = traceEnabled ? KeyboardSignpost.signposter.beginInterval("GridLayout") : nil
+        let start = traceEnabled ? CACurrentMediaTime() : 0
 
         lastLayout = layout
         lastLaidOutBounds = bounds
@@ -128,26 +138,36 @@ final class KeyboardGridView: UIView {
         // Ensure newly bound keys immediately receive current visual styling.
         applyCurrentRenderContext()
 
-        let durationMs = (CACurrentMediaTime() - start) * 1000.0
-        KeyboardSignpost.signposter.endInterval("GridLayout", signpost)
-        traceRecorder.recordLatency(category: .gridLayout, durationMs: durationMs, timestamp: start)
+        if let signpost {
+            let durationMs = (CACurrentMediaTime() - start) * 1000.0
+            KeyboardSignpost.signposter.endInterval("GridLayout", signpost)
+            traceRecorder.recordLatency(category: .gridLayout, durationMs: durationMs, timestamp: start)
+        }
     }
 
     override func updateProperties() {
         super.updateProperties()
         // Visual state ONLY: shiftState, returnKeyType, theme, colorScheme, isTrackpadActive.
         // Changing these updates labels/colors with ZERO layout pass on KeyboardGridView.
-        let signpost = KeyboardSignpost.signposter.beginInterval("GridUpdateProperties")
-        let start = CACurrentMediaTime()
+        let traceEnabled = traceRecorder.isEnabled
+        let signpost = traceEnabled ? KeyboardSignpost.signposter.beginInterval("GridUpdateProperties") : nil
+        let start = traceEnabled ? CACurrentMediaTime() : 0
         applyCurrentRenderContext()
-        let durationMs = (CACurrentMediaTime() - start) * 1000.0
-        KeyboardSignpost.signposter.endInterval("GridUpdateProperties", signpost)
-        traceRecorder.recordLatency(category: .gridProps, durationMs: durationMs, timestamp: start)
+        if let signpost {
+            let durationMs = (CACurrentMediaTime() - start) * 1000.0
+            KeyboardSignpost.signposter.endInterval("GridUpdateProperties", signpost)
+            traceRecorder.recordLatency(category: .gridProps, durationMs: durationMs, timestamp: start)
+        }
     }
 
     func cancelActiveTouches() {
+        cancelLingers()
         touchRecognizer.cancelTracking()
         touchController.cancelAllTouches()
+    }
+
+    func purgeCaches() {
+        KeyboardKeyView.purgeSymbolCache()
     }
 
     // MARK: - Pool Management
@@ -195,6 +215,7 @@ final class KeyboardGridView: UIView {
 
 extension KeyboardGridView: KeyboardTouchControllerDelegate {
     var gridBounds: CGRect { bounds }
+    var isLandscapeLayout: Bool { metrics.isLandscape }
 
     func markTouchDeliveredToGrid(_ touchID: ObjectIdentifier, timestamp: TimeInterval, pointInGrid: CGPoint) -> Double? {
         onGridTouchDelivered?(timestamp, pointInGrid)
@@ -202,6 +223,14 @@ extension KeyboardGridView: KeyboardTouchControllerDelegate {
     }
 
     func setKeyPressed(_ keyID: KeyID, pressed: Bool) {
+        if pressed {
+            functionLingerWork.removeValue(forKey: keyID)?.cancel()
+            if lingeringCharacterKeyID == keyID {
+                characterLingerWork?.cancel()
+                characterLingerWork = nil
+                lingeringCharacterKeyID = nil
+            }
+        }
         activeViewsByKeyID[keyID]?.setPressed(pressed)
     }
 
@@ -217,6 +246,56 @@ extension KeyboardGridView: KeyboardTouchControllerDelegate {
 
     func hideCallout() {
         overlayDelegate?.gridViewHideCallout(self)
+    }
+
+    func lingerCharacterRelease(keyID: KeyID, duration: TimeInterval) {
+        characterLingerWork?.cancel()
+        if let previousID = lingeringCharacterKeyID, previousID != keyID {
+            activeViewsByKeyID[previousID]?.setPressed(false)
+        }
+        lingeringCharacterKeyID = keyID
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.characterLingerWork = nil
+                if let lingering = self.lingeringCharacterKeyID {
+                    self.lingeringCharacterKeyID = nil
+                    self.activeViewsByKeyID[lingering]?.setPressed(false)
+                }
+                self.overlayDelegate?.gridViewHideCallout(self)
+            }
+        }
+        characterLingerWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+    }
+
+    func lingerFunctionKeyRelease(keyID: KeyID, duration: TimeInterval) {
+        functionLingerWork.removeValue(forKey: keyID)?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.functionLingerWork.removeValue(forKey: keyID)
+                self.activeViewsByKeyID[keyID]?.setPressed(false)
+            }
+        }
+        functionLingerWork[keyID] = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+    }
+
+    func cancelLingers() {
+        characterLingerWork?.cancel()
+        characterLingerWork = nil
+        if let keyID = lingeringCharacterKeyID {
+            lingeringCharacterKeyID = nil
+            activeViewsByKeyID[keyID]?.setPressed(false)
+        }
+        if !functionLingerWork.isEmpty {
+            for (keyID, work) in functionLingerWork {
+                work.cancel()
+                activeViewsByKeyID[keyID]?.setPressed(false)
+            }
+            functionLingerWork.removeAll(keepingCapacity: true)
+        }
     }
 
     func showVariants(for attributes: KeyboardKeyLayoutAttributes, options: [String]) {
