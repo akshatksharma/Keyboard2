@@ -2,40 +2,61 @@ import Foundation
 
 @MainActor
 final class KeyRepeatController {
-    private var repeatTask: Task<Void, Never>?
+    private var nextTickWork: DispatchWorkItem?
+    private var startUptime: TimeInterval = 0
 
     var isRepeating: Bool {
-        repeatTask != nil
+        nextTickWork != nil
     }
 
     func start(
-        initialDelay: Duration = .milliseconds(360),
-        characterInterval: Duration = .milliseconds(80),
-        wordAccelerationAfter: Duration = .milliseconds(1200),
-        wordInterval: Duration = .milliseconds(140),
+        initialDelay: TimeInterval = 0.36,
+        characterInterval: TimeInterval = 0.075,
+        wordAccelerationAfter: TimeInterval = 1.2,
+        wordInterval: TimeInterval = 0.14,
         onTick: @escaping @MainActor (_ byWord: Bool) -> Void
     ) {
         stop()
-        repeatTask = Task { [weak self] in
-            let clock = ContinuousClock()
-            let startTime = clock.now
-            do {
-                try await Task.sleep(for: initialDelay)
-                while !Task.isCancelled {
-                    let elapsed = clock.now - startTime
-                    let byWord = elapsed >= wordAccelerationAfter
-                    onTick(byWord)
-                    try await Task.sleep(for: byWord ? wordInterval : characterInterval)
-                }
-            } catch {
-                // Cancellation is expected when finger lifts.
-            }
-            self?.repeatTask = nil
-        }
+        startUptime = ProcessInfo.processInfo.systemUptime
+        scheduleTick(
+            after: initialDelay,
+            characterInterval: characterInterval,
+            wordAccelerationAfter: wordAccelerationAfter,
+            wordInterval: wordInterval,
+            onTick: onTick
+        )
     }
 
     func stop() {
-        repeatTask?.cancel()
-        repeatTask = nil
+        nextTickWork?.cancel()
+        nextTickWork = nil
+    }
+
+    private func scheduleTick(
+        after delay: TimeInterval,
+        characterInterval: TimeInterval,
+        wordAccelerationAfter: TimeInterval,
+        wordInterval: TimeInterval,
+        onTick: @escaping @MainActor (_ byWord: Bool) -> Void
+    ) {
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.nextTickWork != nil else { return }
+                let elapsed = ProcessInfo.processInfo.systemUptime - self.startUptime
+                let byWord = elapsed >= wordAccelerationAfter
+                onTick(byWord)
+                // Guard in case onTick stopped repeat.
+                guard self.nextTickWork != nil else { return }
+                self.scheduleTick(
+                    after: byWord ? wordInterval : characterInterval,
+                    characterInterval: characterInterval,
+                    wordAccelerationAfter: wordAccelerationAfter,
+                    wordInterval: wordInterval,
+                    onTick: onTick
+                )
+            }
+        }
+        nextTickWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 }

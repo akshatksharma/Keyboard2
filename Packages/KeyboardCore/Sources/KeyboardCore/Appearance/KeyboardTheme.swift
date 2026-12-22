@@ -145,7 +145,7 @@ public struct KeyboardTheme: Codable, Equatable, Hashable, Identifiable, Sendabl
     public static let system = KeyboardTheme(
         id: "system",
         name: "System",
-        keyCornerRadius: 9.0,
+        keyCornerRadius: 7.9,
         usesLiquidGlassBackdrop: true,
         light: Palette(
             backdrop: .rgb(225, 228, 232, alpha: 0.72),

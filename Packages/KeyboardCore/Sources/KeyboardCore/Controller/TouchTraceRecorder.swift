@@ -110,23 +110,65 @@ public final class TouchTraceRecorder {
         public init() {}
     }
 
-    public var isEnabled: Bool = true
-    public private(set) var entries: [Entry] = []
+    public var isEnabled: Bool
+    public var entries: [Entry] {
+        entryRing.orderedElements()
+    }
     public private(set) var summary = Summary()
     public private(set) var committedTail: String = ""
     public var onUpdate: ((Summary) -> Void)?
 
-    private let maxEntries: Int
+    private struct RingBuffer<Element> {
+        private var storage: [Element] = []
+        private var head: Int = 0
+        private let capacity: Int
+
+        init(capacity: Int) {
+            self.capacity = max(1, capacity)
+            self.storage.reserveCapacity(self.capacity)
+        }
+
+        var isEmpty: Bool { storage.isEmpty }
+        var count: Int { storage.count }
+
+        mutating func append(_ element: Element) {
+            if storage.count < capacity {
+                storage.append(element)
+            } else {
+                storage[head] = element
+                head = (head + 1) % capacity
+            }
+        }
+
+        mutating func removeAll() {
+            storage.removeAll(keepingCapacity: true)
+            head = 0
+        }
+
+        func orderedElements() -> [Element] {
+            guard storage.count == capacity, head > 0 else {
+                return storage
+            }
+            var result: [Element] = []
+            result.reserveCapacity(capacity)
+            result.append(contentsOf: storage[head..<capacity])
+            result.append(contentsOf: storage[0..<head])
+            return result
+        }
+    }
+
+    private var entryRing: RingBuffer<Entry>
+    private var lagRing = RingBuffer<Double>(capacity: 1000)
+    private var dwellRing = RingBuffer<Double>(capacity: 1000)
     private let maxCommittedTailChars = 120
     private let stallThresholdMs: Double = 4.0
     private var sessionOriginTimestamp: TimeInterval?
     private var nextTouchNumber: Int = 1
     private var touchNumbers: [ObjectIdentifier: Int] = [:]
-    private var lagSamplesMs: [Double] = []
-    private var dwellSamplesMs: [Double] = []
 
-    public init(maxEntries: Int = 600) {
-        self.maxEntries = maxEntries
+    public init(maxEntries: Int = 600, isEnabled: Bool = true) {
+        self.entryRing = RingBuffer(capacity: maxEntries)
+        self.isEnabled = isEnabled
     }
 
     public func touchNumber(for touchID: ObjectIdentifier) -> Int {
@@ -148,18 +190,12 @@ public final class TouchTraceRecorder {
         if lagMs > summary.maxLagMs {
             summary.maxLagMs = lagMs
         }
-        lagSamplesMs.append(lagMs)
-        if lagSamplesMs.count > 1000 {
-            lagSamplesMs.removeFirst(lagSamplesMs.count - 1000)
-        }
+        lagRing.append(lagMs)
     }
 
     public func recordDwell(_ dwellMs: Double) {
         guard isEnabled, dwellMs >= 0 else { return }
-        dwellSamplesMs.append(dwellMs)
-        if dwellSamplesMs.count > 1000 {
-            dwellSamplesMs.removeFirst(dwellSamplesMs.count - 1000)
-        }
+        dwellRing.append(dwellMs)
     }
 
     public func recordGateDelay(_ delayMs: Double) {
@@ -210,7 +246,7 @@ public final class TouchTraceRecorder {
         category: LatencyCategory,
         durationMs: Double,
         timestamp: TimeInterval,
-        detail: String = ""
+        detail: @autoclosure () -> String = ""
     ) {
         guard isEnabled else { return }
 
@@ -238,10 +274,11 @@ public final class TouchTraceRecorder {
         }
 
         if durationMs >= stallThresholdMs {
+            let evaluatedDetail = detail()
             let formattedDur = String(format: "%.1fms", durationMs)
-            let fullDetail = detail.isEmpty
+            let fullDetail = evaluatedDetail.isEmpty
                 ? "\(category.rawValue)=\(formattedDur)"
-                : "\(category.rawValue)=\(formattedDur) \(detail)"
+                : "\(category.rawValue)=\(formattedDur) \(evaluatedDetail)"
             record(
                 kind: .stall,
                 touchID: nil,
@@ -286,7 +323,7 @@ public final class TouchTraceRecorder {
         timestamp: TimeInterval,
         point: CGPoint,
         keyID: KeyID? = nil,
-        detail: String = "",
+        detail: @autoclosure () -> String = "",
         isCommit: Bool = false
     ) {
         guard isEnabled else { return }
@@ -308,13 +345,10 @@ public final class TouchTraceRecorder {
             touchNumber: number,
             point: point,
             keyID: keyID?.rawValue ?? "-",
-            detail: detail
+            detail: detail()
         )
 
-        entries.append(entry)
-        if entries.count > maxEntries {
-            entries.removeFirst(entries.count - maxEntries)
-        }
+        entryRing.append(entry)
 
         switch kind {
         case .down: summary.totalDowns += 1
@@ -339,14 +373,14 @@ public final class TouchTraceRecorder {
     }
 
     public func clear() {
-        entries.removeAll(keepingCapacity: true)
+        entryRing.removeAll()
         summary = Summary()
         committedTail = ""
         sessionOriginTimestamp = nil
         nextTouchNumber = 1
         touchNumbers.removeAll(keepingCapacity: true)
-        lagSamplesMs.removeAll(keepingCapacity: true)
-        dwellSamplesMs.removeAll(keepingCapacity: true)
+        lagRing.removeAll()
+        dwellRing.removeAll()
         onUpdate?(summary)
     }
 
@@ -402,9 +436,9 @@ public final class TouchTraceRecorder {
                 summary.maxCalloutMs
             )
         )
-        if !lagSamplesMs.isEmpty || !dwellSamplesMs.isEmpty {
-            let sortedLag = lagSamplesMs.sorted()
-            let sortedDwell = dwellSamplesMs.sorted()
+        if !lagRing.isEmpty || !dwellRing.isEmpty {
+            let sortedLag = lagRing.orderedElements().sorted()
+            let sortedDwell = dwellRing.orderedElements().sorted()
             lines.append(
                 String(
                     format: "# touch_stats: lag_p50=%.1fms lag_p95=%.1fms lag_max=%.1fms dwell_min=%.1fms dwell_p50=%.1fms dwell_max=%.1fms",

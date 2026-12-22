@@ -16,7 +16,7 @@ final class KeyboardAccessoryBar: UIView {
     private let statusBannerLabel = UILabel()
 
     private var displayedSuggestions: [TextSuggestion] = []
-    private var statusClearTask: Task<Void, Never>?
+    private var statusClearWork: DispatchWorkItem?
 
     var onTrailingActionTap: (() -> Void)?
     var onDebugTraceTap: (() -> Void)? {
@@ -25,6 +25,7 @@ final class KeyboardAccessoryBar: UIView {
     var onDebugTraceLongPress: (() -> Void)? {
         didSet { updateDebugButtonVisibility() }
     }
+    var onSuggestionSelectedFeedback: (() -> Void)?
 
     init(controller: KeyboardController, traceRecorder: TouchTraceRecorder? = nil) {
         self.controller = controller
@@ -34,7 +35,7 @@ final class KeyboardAccessoryBar: UIView {
         for index in 0..<3 {
             let button = UIButton(type: .system)
             button.tag = index
-            button.titleLabel?.font = UIFont.systemFont(ofSize: 16, weight: .regular)
+            button.titleLabel?.font = UIFont.systemFont(ofSize: 17, weight: .regular)
             button.titleLabel?.lineBreakMode = .byTruncatingTail
             button.layer.cornerCurve = .continuous
             button.layer.cornerRadius = 8
@@ -93,29 +94,30 @@ final class KeyboardAccessoryBar: UIView {
     }
 
     func showTransientStatus(_ message: String) {
-        statusClearTask?.cancel()
+        statusClearWork?.cancel()
         statusBannerLabel.text = message
         statusBannerLabel.isHidden = false
         for button in slotButtons { button.alpha = 0 }
         for divider in dividers { divider.alpha = 0 }
 
-        statusClearTask = Task { [weak self] in
-            do {
-                try await Task.sleep(for: .seconds(1.8))
-            } catch {
-                return
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.statusClearWork = nil
+                self.statusBannerLabel.isHidden = true
+                for button in self.slotButtons { button.alpha = 1 }
+                for divider in self.dividers { divider.alpha = 1 }
             }
-            guard !Task.isCancelled, let self else { return }
-            self.statusBannerLabel.isHidden = true
-            for button in self.slotButtons { button.alpha = 1 }
-            for divider in self.dividers { divider.alpha = 1 }
         }
+        statusClearWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: work)
     }
 
     override func updateProperties() {
         super.updateProperties()
-        let signpost = KeyboardSignpost.signposter.beginInterval("BarUpdateProperties")
-        let start = CACurrentMediaTime()
+        let traceEnabled = traceRecorder?.isEnabled == true
+        let signpost = traceEnabled ? KeyboardSignpost.signposter.beginInterval("BarUpdateProperties") : nil
+        let start = traceEnabled ? CACurrentMediaTime() : 0
 
         // iOS 26 Observation automatically tracks ONLY suggestions, theme, and colorScheme here.
         let suggestions = controller.suggestions
@@ -150,9 +152,11 @@ final class KeyboardAccessoryBar: UIView {
             }
         }
 
-        let durationMs = (CACurrentMediaTime() - start) * 1000.0
-        KeyboardSignpost.signposter.endInterval("BarUpdateProperties", signpost)
-        traceRecorder?.recordLatency(category: .barProps, durationMs: durationMs, timestamp: start)
+        if let signpost {
+            let durationMs = (CACurrentMediaTime() - start) * 1000.0
+            KeyboardSignpost.signposter.endInterval("BarUpdateProperties", signpost)
+            traceRecorder?.recordLatency(category: .barProps, durationMs: durationMs, timestamp: start)
+        }
     }
 
     override func layoutSubviews() {
@@ -214,6 +218,7 @@ final class KeyboardAccessoryBar: UIView {
     @objc private func handleSuggestionTap(_ sender: UIButton) {
         let index = sender.tag
         guard displayedSuggestions.indices.contains(index) else { return }
+        onSuggestionSelectedFeedback?()
         controller.selectSuggestion(displayedSuggestions[index])
     }
 
