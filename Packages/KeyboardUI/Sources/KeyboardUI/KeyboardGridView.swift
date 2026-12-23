@@ -16,22 +16,9 @@ protocol KeyboardGridOverlayDelegate: AnyObject {
 final class KeyboardGridView: UIView {
     private let controller: KeyboardController
     private let feedback: KeyboardFeedbackGenerator
-    private let traceRecorder: TouchTraceRecorder
     private var touchController: KeyboardTouchController!
     private let touchRecognizer = KeyboardTouchGestureRecognizer()
     weak var overlayDelegate: (any KeyboardGridOverlayDelegate)?
-    weak var touchProbe: TouchProbeGestureRecognizer?
-    var onGridTouchDelivered: ((TimeInterval, CGPoint) -> Void)?
-
-    var commitOnTouchDown: Bool {
-        get { touchController.commitOnTouchDown }
-        set { touchController.commitOnTouchDown = newValue }
-    }
-
-    var showsCallouts: Bool {
-        get { touchController.showsCallouts }
-        set { touchController.showsCallouts = newValue }
-    }
 
     var isActivelyTyping: Bool {
         touchController.isActivelyTyping
@@ -60,18 +47,15 @@ final class KeyboardGridView: UIView {
 
     init(
         controller: KeyboardController,
-        feedback: KeyboardFeedbackGenerator,
-        traceRecorder: TouchTraceRecorder
+        feedback: KeyboardFeedbackGenerator
     ) {
         self.controller = controller
         self.feedback = feedback
-        self.traceRecorder = traceRecorder
         super.init(frame: .zero)
         isMultipleTouchEnabled = true
         touchController = KeyboardTouchController(
             controller: controller,
             feedback: feedback,
-            traceRecorder: traceRecorder,
             delegate: self
         )
 
@@ -116,10 +100,6 @@ final class KeyboardGridView: UIView {
             return
         }
 
-        let traceEnabled = traceRecorder.isEnabled
-        let signpost = traceEnabled ? KeyboardSignpost.signposter.beginInterval("GridLayout") : nil
-        let start = traceEnabled ? CACurrentMediaTime() : 0
-
         lastLayout = layout
         lastLaidOutBounds = bounds
 
@@ -137,27 +117,13 @@ final class KeyboardGridView: UIView {
 
         // Ensure newly bound keys immediately receive current visual styling.
         applyCurrentRenderContext()
-
-        if let signpost {
-            let durationMs = (CACurrentMediaTime() - start) * 1000.0
-            KeyboardSignpost.signposter.endInterval("GridLayout", signpost)
-            traceRecorder.recordLatency(category: .gridLayout, durationMs: durationMs, timestamp: start)
-        }
     }
 
     override func updateProperties() {
         super.updateProperties()
         // Visual state ONLY: shiftState, returnKeyType, theme, colorScheme, isTrackpadActive.
         // Changing these updates labels/colors with ZERO layout pass on KeyboardGridView.
-        let traceEnabled = traceRecorder.isEnabled
-        let signpost = traceEnabled ? KeyboardSignpost.signposter.beginInterval("GridUpdateProperties") : nil
-        let start = traceEnabled ? CACurrentMediaTime() : 0
         applyCurrentRenderContext()
-        if let signpost {
-            let durationMs = (CACurrentMediaTime() - start) * 1000.0
-            KeyboardSignpost.signposter.endInterval("GridUpdateProperties", signpost)
-            traceRecorder.recordLatency(category: .gridProps, durationMs: durationMs, timestamp: start)
-        }
     }
 
     func cancelActiveTouches() {
@@ -216,11 +182,6 @@ final class KeyboardGridView: UIView {
 extension KeyboardGridView: KeyboardTouchControllerDelegate {
     var gridBounds: CGRect { bounds }
     var isLandscapeLayout: Bool { metrics.isLandscape }
-
-    func markTouchDeliveredToGrid(_ touchID: ObjectIdentifier, timestamp: TimeInterval, pointInGrid: CGPoint) -> Double? {
-        onGridTouchDelivered?(timestamp, pointInGrid)
-        return touchProbe?.markDeliveredToGrid(touchID: touchID)
-    }
 
     func setKeyPressed(_ keyID: KeyID, pressed: Bool) {
         if pressed {

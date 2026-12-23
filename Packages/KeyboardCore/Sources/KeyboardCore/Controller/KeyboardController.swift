@@ -52,7 +52,6 @@ public final class KeyboardController {
     /// Plain `typingContext` immediately after picking a suggestion (trailing space typed or held).
     @ObservationIgnored private var suggestionSpaceBefore: String?
     @ObservationIgnored private let nowProvider: () -> Date
-    @ObservationIgnored public weak var traceRecorder: TouchTraceRecorder?
 
     public init(
         documentProxy: (any TextDocumentProxying)? = nil,
@@ -355,7 +354,6 @@ public final class KeyboardController {
                 proxy.deleteBackward()
             }
         }
-        traceRecorder?.recordCommittedBackspace(count: count)
 
         let afterContext = typingContext
         applyAutoCapitalizationIfNeeded(contextBefore: afterContext)
@@ -392,7 +390,6 @@ public final class KeyboardController {
                 proxy.deleteBackward()
             }
         }
-        traceRecorder?.recordCommittedBackspace(count: count)
 
         let afterContext = typingContext
         applyAutoCapitalizationIfNeeded(contextBefore: afterContext)
@@ -413,7 +410,6 @@ public final class KeyboardController {
         withOwnEdit {
             proxy.insertText(text)
         }
-        traceRecorder?.recordCommittedText(text)
 
         let afterContext = typingContext
         applyAutoCapitalizationIfNeeded(contextBefore: afterContext)
@@ -451,7 +447,6 @@ public final class KeyboardController {
             withOwnEdit {
                 proxy.insertText(" ")
             }
-            traceRecorder?.recordCommittedText(" ")
             suggestionSpaceBefore = nil
         }
 
@@ -471,8 +466,6 @@ public final class KeyboardController {
             }
             proxy.insertText(inserted)
         }
-        traceRecorder?.recordCommittedBackspace(count: prefix.count)
-        traceRecorder?.recordCommittedText(inserted)
 
         suggestionSpaceBefore = typingContext
 
@@ -513,7 +506,6 @@ public final class KeyboardController {
             withOwnEdit {
                 proxy.insertText(" ")
             }
-            traceRecorder?.recordCommittedText(" ")
             suggestionSpaceBefore = nil
         }
 
@@ -532,7 +524,6 @@ public final class KeyboardController {
             withOwnEdit {
                 proxy.deleteBackward()
             }
-            traceRecorder?.recordCommittedBackspace(count: 1)
             before = trimmed
             didDropSuggestionSpace = true
         }
@@ -549,8 +540,6 @@ public final class KeyboardController {
                 proxy.deleteBackward()
                 proxy.insertText(SmartPunctuation.emDash)
             }
-            traceRecorder?.recordCommittedBackspace(count: 1)
-            traceRecorder?.recordCommittedText(SmartPunctuation.emDash)
             finishCharacterCommit(action: action)
             return
         }
@@ -568,7 +557,6 @@ public final class KeyboardController {
         withOwnEdit {
             proxy.insertText(rendered)
         }
-        traceRecorder?.recordCommittedText(rendered)
         finishCharacterCommit(action: action)
     }
 
@@ -625,7 +613,6 @@ public final class KeyboardController {
             withOwnEdit {
                 proxy.insertText(inserted)
             }
-            traceRecorder?.recordCommittedText(inserted)
             lastSpaceTapTime = nil
             suggestionSpaceBefore = nil
         } else if let lastSpace = lastSpaceTapTime,
@@ -640,8 +627,6 @@ public final class KeyboardController {
                 proxy.deleteBackward()
                 proxy.insertText(". ")
             }
-            traceRecorder?.recordCommittedBackspace(count: 1)
-            traceRecorder?.recordCommittedText(". ")
             lastSpaceTapTime = nil
             suggestionSpaceBefore = nil
         } else if !spacePending,
@@ -658,7 +643,6 @@ public final class KeyboardController {
             withOwnEdit {
                 proxy.insertText(" ")
             }
-            traceRecorder?.recordCommittedText(" ")
             lastSpaceTapTime = now
         }
 
@@ -685,7 +669,6 @@ public final class KeyboardController {
         withOwnEdit {
             proxy.insertText("\n")
         }
-        traceRecorder?.recordCommittedText("\n")
 
         if TextInputRules.shouldReturnToAlphabetic(afterCommitting: .return, currentPlane: plane) {
             plane = .alphabetic

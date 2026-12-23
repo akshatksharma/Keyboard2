@@ -1,6 +1,5 @@
 import KeyboardCore
 import KeyboardUI
-import QuartzCore
 import UIKit
 
 final class KeyboardViewController: UIInputViewController {
@@ -12,13 +11,8 @@ final class KeyboardViewController: UIInputViewController {
     private var didLoadLexicon = false
     private var postFirstFrameWork: DispatchWorkItem?
 
-    /// Exposes an on-demand bug button in TestFlight builds while keeping diagnostics OFF by default
-    /// (zero 120Hz CADisplayLink or trace overhead during normal typing). Tap once to start recording,
-    /// tap again to copy trace & stop; long-press to dump trace into the text field.
-    private let showDebugTraceButton = true
-
     /// Replaces UIKit's default root `UIInputView` with `ExtensionRootInputView` conforming to
-    /// `UIInputViewAudioFeedback` so `UIDevice.current.playInputClick()` actually plays system key clicks.
+    /// `UIInputViewAudioFeedback` so `UIDevice.current.playInputClick()` plays system key clicks.
     override func loadView() {
         super.loadView()
         let system = inputView
@@ -45,36 +39,12 @@ final class KeyboardViewController: UIInputViewController {
             suggestionProvider: suggestionProvider
         )
 
-        // Diagnostics default to OFF so normal typing runs with zero CADisplayLink or trace overhead.
-        let traceRecorder = TouchTraceRecorder(isEnabled: false)
-        keyboardInputView = KeyboardInputView(
-            controller: keyboardController,
-            traceRecorder: traceRecorder
-        )
+        keyboardInputView = KeyboardInputView(controller: keyboardController)
         keyboardInputView.inputModeSwitchButton.addTarget(
             self,
             action: #selector(handleInputModeList(from:with:)),
             for: .allTouchEvents
         )
-
-        suggestionProvider.onQueryMeasured = { [weak self] durationMs, timestamp, prefix in
-            guard let self, self.keyboardInputView.diagnosticsEnabled else { return }
-            self.keyboardInputView.traceRecorder.recordLatency(
-                category: .textChecker,
-                durationMs: durationMs,
-                timestamp: timestamp,
-                detail: "prefix=\(prefix)"
-            )
-        }
-
-        if showDebugTraceButton {
-            keyboardInputView.onDebugTraceTap = { [weak self] in
-                self?.toggleOrCopyTouchTrace()
-            }
-            keyboardInputView.onDebugTraceLongPress = { [weak self] in
-                self?.dumpTouchTraceIntoTextField()
-            }
-        }
 
         view.backgroundColor = .clear
         view.isMultipleTouchEnabled = true
@@ -111,7 +81,7 @@ final class KeyboardViewController: UIInputViewController {
         hasDictationKey = true
 
         // Clear delaysTouchesBegan on the keyboard window's system gesture gates so non-grid
-        // controls (Globe button, suggestion strip) also avoid ~80-170ms edge delays.
+        // controls (Globe button, suggestion strip) avoid edge delays.
         view.window?.gestureRecognizers?.forEach { $0.delaysTouchesBegan = false }
 
         schedulePostFirstFrameWarmup()
@@ -138,41 +108,13 @@ final class KeyboardViewController: UIInputViewController {
 
     override func textDidChange(_ textInput: (any UITextInput)?) {
         super.textDidChange(textInput)
-        let traceEnabled = keyboardInputView.diagnosticsEnabled
-        if traceEnabled {
-            keyboardInputView.traceRecorder.recordHostCallback(.textDidChange)
-        }
-        let start = traceEnabled ? CACurrentMediaTime() : 0
         keyboardController.updateNeedsGlobeKey(needsInputModeSwitchKey)
         keyboardController.handleHostTextDidChange()
-        if traceEnabled {
-            let durationMs = (CACurrentMediaTime() - start) * 1000.0
-            keyboardInputView.traceRecorder.recordLatency(
-                category: .syncHost,
-                durationMs: durationMs,
-                timestamp: start,
-                detail: "src=textDidChange"
-            )
-        }
     }
 
     override func selectionDidChange(_ textInput: (any UITextInput)?) {
         super.selectionDidChange(textInput)
-        let traceEnabled = keyboardInputView.diagnosticsEnabled
-        if traceEnabled {
-            keyboardInputView.traceRecorder.recordHostCallback(.selectionDidChange)
-        }
-        let start = traceEnabled ? CACurrentMediaTime() : 0
         keyboardController.handleHostSelectionDidChange()
-        if traceEnabled {
-            let durationMs = (CACurrentMediaTime() - start) * 1000.0
-            keyboardInputView.traceRecorder.recordLatency(
-                category: .syncHost,
-                durationMs: durationMs,
-                timestamp: start,
-                detail: "src=selectionDidChange"
-            )
-        }
     }
 
     /// Defers `UITextChecker` cold-start warm-up and supplementary lexicon loading until ~300 ms
@@ -195,52 +137,5 @@ final class KeyboardViewController: UIInputViewController {
         }
         postFirstFrameWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
-    }
-
-    private func toggleOrCopyTouchTrace() {
-        if !keyboardInputView.diagnosticsEnabled {
-            keyboardInputView.traceRecorder.clear()
-            keyboardInputView.diagnosticsEnabled = true
-            keyboardInputView.installRootTouchProbe(on: view)
-            keyboardInputView.showAccessoryStatus("Trace ON (tap bug again to copy)")
-            return
-        }
-
-        let count = keyboardInputView.traceRecorder.entries.count
-        guard count > 0 else {
-            keyboardInputView.diagnosticsEnabled = false
-            keyboardInputView.showAccessoryStatus("Trace OFF (no events)")
-            return
-        }
-        guard hasFullAccess else {
-            keyboardInputView.showAccessoryStatus("Long-press bug to paste trace")
-            return
-        }
-        let report = keyboardInputView.formattedTraceReport(
-            hasFullAccess: hasFullAccess,
-            hostContextTail: textDocumentProxy.documentContextBeforeInput
-        )
-        UIPasteboard.general.string = report
-        keyboardInputView.diagnosticsEnabled = false
-        keyboardInputView.showAccessoryStatus("Copied \(count) events (Trace OFF)")
-    }
-
-    private func dumpTouchTraceIntoTextField() {
-        let count = keyboardInputView.traceRecorder.entries.count
-        guard count > 0 else {
-            keyboardInputView.traceRecorder.clear()
-            keyboardInputView.diagnosticsEnabled = true
-            keyboardInputView.installRootTouchProbe(on: view)
-            keyboardInputView.showAccessoryStatus("Trace ON (type then long-press)")
-            return
-        }
-        let report = keyboardInputView.formattedTraceReport(
-            hasFullAccess: hasFullAccess,
-            hostContextTail: textDocumentProxy.documentContextBeforeInput
-        )
-        textDocumentProxy.insertText("\n" + report + "\n")
-        keyboardInputView.traceRecorder.clear()
-        keyboardInputView.diagnosticsEnabled = false
-        keyboardInputView.showAccessoryStatus("Dumped \(count) events (Trace OFF)")
     }
 }

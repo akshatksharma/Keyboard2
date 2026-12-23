@@ -1,13 +1,12 @@
 import KeyboardCore
-import QuartzCore
 import UIKit
 
-/// Phase 1 suggestion provider backed by UIKit's built-in `UITextChecker` and `UILexicon`.
+/// Suggestion provider backed by UIKit's built-in `UITextChecker` and `UILexicon`.
 ///
 /// Optimized for low-latency typing:
 /// - Lazily initializes `UITextChecker` via post-first-frame `warmUp()` so cold keyboard open stays fast.
 /// - Caches both spelling validity and per-prefix results (up to 2,048 entries) so repeated/backspaced prefixes
-///   return in < 0.01 ms with zero `UITextChecker` calls.
+///   return immediately without calling `UITextChecker`.
 /// - Uses O(1) dictionary lookup for exact `UILexicon` text-replacement shortcuts.
 /// - Skips expensive `completions(forPartialWordRange:)` on 2-character or misspelled prefixes and whenever
 ///   3 slots are already filled.
@@ -21,9 +20,6 @@ public final class UITextCheckerSuggestionProvider: TextSuggestionProviding {
     private var lexiconTerms: [(lower: String, documentText: String)] = []
     private var suggestionCache: [String: [TextSuggestion]] = [:]
     private var validityCache: [String: Bool] = [:]
-
-    /// Optional diagnostics hook reporting `(durationMs, timestamp, prefix)` for each query.
-    public var onQueryMeasured: ((Double, TimeInterval, String) -> Void)?
 
     public init(language: String = "en_US") {
         self.language = language
@@ -89,9 +85,6 @@ public final class UITextCheckerSuggestionProvider: TextSuggestionProviding {
             return cached
         }
 
-        let signpost = KeyboardSignpost.signposter.beginInterval("TextChecker")
-        let start = CACurrentMediaTime()
-
         var candidates: [TextSuggestion] = []
         candidates.reserveCapacity(3)
         var seen: Set<String> = []
@@ -114,7 +107,6 @@ public final class UITextCheckerSuggestionProvider: TextSuggestionProviding {
         let fullRange = NSRange(location: 0, length: nsPrefix.length)
 
         // 2. Check spelling (cached) and fetch top guesses when misspelled.
-        let t0 = CACurrentMediaTime()
         let isValid: Bool
         if let cachedValid = validityCache[prefix] {
             isValid = cachedValid
@@ -132,24 +124,17 @@ public final class UITextCheckerSuggestionProvider: TextSuggestionProviding {
             }
             validityCache[prefix] = isValid
         }
-        let misspelledMs = (CACurrentMediaTime() - t0) * 1000.0
 
-        var guessesMs: Double = 0
         if !isValid && candidates.count < 3 {
-            let t1 = CACurrentMediaTime()
             if let guesses = checker.guesses(forWordRange: fullRange, in: prefix, language: language) {
                 for (index, guess) in guesses.prefix(2).enumerated() {
                     appendCandidate(matchCase(of: guess, to: prefix), isAutocorrect: index == 0)
                 }
             }
-            guessesMs = (CACurrentMediaTime() - t1) * 1000.0
         }
 
         // 3. Word completions only for valid prefixes of 3+ chars when slots remain.
-        // Skipping 2-char and misspelled completions eliminates the 20-60ms UITextChecker stalls.
-        var completionsMs: Double = 0
         if isValid && prefix.count >= 3 && candidates.count < 3 {
-            let t2 = CACurrentMediaTime()
             if let completions = checker.completions(
                 forPartialWordRange: fullRange,
                 in: prefix,
@@ -159,7 +144,6 @@ public final class UITextCheckerSuggestionProvider: TextSuggestionProviding {
                     appendCandidate(matchCase(of: completion, to: prefix))
                 }
             }
-            completionsMs = (CACurrentMediaTime() - t2) * 1000.0
         }
 
         // 4. Prefix match from Contacts / UILexicon if slots remain.
@@ -174,19 +158,6 @@ public final class UITextCheckerSuggestionProvider: TextSuggestionProviding {
             suggestionCache.removeAll(keepingCapacity: true)
         }
         suggestionCache[prefix] = candidates
-
-        let durationMs = (CACurrentMediaTime() - start) * 1000.0
-        KeyboardSignpost.signposter.endInterval("TextChecker", signpost)
-        if let onQueryMeasured {
-            let breakdown = String(
-                format: "%@ (m=%.1f g=%.1f c=%.1f)",
-                prefix,
-                misspelledMs,
-                guessesMs,
-                completionsMs
-            )
-            onQueryMeasured(durationMs, start, breakdown)
-        }
 
         return candidates
     }
