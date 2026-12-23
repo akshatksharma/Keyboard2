@@ -4,7 +4,10 @@ import UIKit
 
 final class KeyboardViewController: UIInputViewController {
     private let themeStore = KeyboardThemeStore()
+    private let hitZoneStore = HitZoneSettingsStore()
     private let suggestionProvider = UITextCheckerSuggestionProvider()
+    private lazy var lexiconModel = LexiconNextCharacterModel.bundled(locale: "en")
+    private var activeHitZoneAlgorithm: HitZoneAlgorithm?
     private var proxyAdapter: UITextDocumentProxyAdapter!
     private var keyboardController: KeyboardController!
     private var keyboardInputView: KeyboardInputView!
@@ -33,10 +36,17 @@ final class KeyboardViewController: UIInputViewController {
         super.viewDidLoad()
 
         proxyAdapter = UITextDocumentProxyAdapter(viewController: self)
+        let initialAlgorithm = hitZoneStore.loadSelectedAlgorithm()
+        activeHitZoneAlgorithm = initialAlgorithm
+
         keyboardController = KeyboardController(
             documentProxy: proxyAdapter,
             theme: themeStore.loadSelectedTheme(),
-            suggestionProvider: suggestionProvider
+            suggestionProvider: suggestionProvider,
+            hitZoneResolver: HitZoneResolverFactory.makeResolver(
+                algorithm: initialAlgorithm,
+                model: lexiconModel
+            )
         )
 
         keyboardInputView = KeyboardInputView(controller: keyboardController)
@@ -73,6 +83,7 @@ final class KeyboardViewController: UIInputViewController {
         keyboardInputView.feedbackGenerator.prepare()
         keyboardController.updateNeedsGlobeKey(needsInputModeSwitchKey)
         keyboardController.updateTheme(themeStore.loadSelectedTheme())
+        syncHitZoneResolverIfNeeded()
         keyboardController.syncHostContext()
     }
 
@@ -103,6 +114,7 @@ final class KeyboardViewController: UIInputViewController {
         keyboardInputView.cancelActiveTouches()
         keyboardInputView.handleMemoryWarning()
         suggestionProvider.clearCaches()
+        keyboardController.purgeHitZoneCaches()
         keyboardController.cancelPendingWork()
     }
 
@@ -117,6 +129,15 @@ final class KeyboardViewController: UIInputViewController {
         keyboardController.handleHostSelectionDidChange()
     }
 
+    private func syncHitZoneResolverIfNeeded() {
+        let selected = hitZoneStore.loadSelectedAlgorithm()
+        guard selected != activeHitZoneAlgorithm else { return }
+        activeHitZoneAlgorithm = selected
+        keyboardController.setHitZoneResolver(
+            HitZoneResolverFactory.makeResolver(algorithm: selected, model: lexiconModel)
+        )
+    }
+
     /// Defers `UITextChecker` cold-start warm-up and supplementary lexicon loading until ~300 ms
     /// after the first frame commits, keeping cold keyboard appearance instantaneous.
     private func schedulePostFirstFrameWarmup() {
@@ -125,6 +146,7 @@ final class KeyboardViewController: UIInputViewController {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.postFirstFrameWork = nil
+                self.keyboardController.warmUpHitZoneResolver()
                 self.suggestionProvider.warmUp()
                 guard !self.didLoadLexicon else { return }
                 self.didLoadLexicon = true

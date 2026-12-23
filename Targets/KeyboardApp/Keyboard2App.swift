@@ -79,15 +79,19 @@ private struct LivePreviewView: View {
     @State private var previewBufferText = ""
     @State private var selectedTheme: KeyboardTheme = .system
     @State private var selectedFieldType: KeyboardFieldType = .default
+    @State private var selectedHitZoneAlgorithm: HitZoneAlgorithm = .logOdds
+    @State private var showsHitZoneOverlay = false
     @State private var controller: KeyboardController?
     @State private var mockProxy: MockTextDocumentProxy?
+    @State private var lexiconModel: LexiconNextCharacterModel?
 
     private let themeStore = KeyboardThemeStore()
+    private let hitZoneStore = HitZoneSettingsStore()
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 8) {
+            VStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 6) {
                     Text("Live Buffer (tap keys below)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -98,7 +102,7 @@ private struct LivePreviewView: View {
                             .foregroundStyle(previewBufferText.isEmpty ? .tertiary : .primary)
                             .padding(10)
                     }
-                    .frame(height: 92)
+                    .frame(height: 82)
                     .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
                 }
                 .padding(.horizontal)
@@ -121,6 +125,19 @@ private struct LivePreviewView: View {
                 }
                 .padding(.horizontal)
 
+                HStack {
+                    Picker("Tap Zones", selection: $selectedHitZoneAlgorithm) {
+                        ForEach(HitZoneAlgorithm.allCases) { algorithm in
+                            Text(algorithm.displayName).tag(algorithm)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    Toggle("Zones", isOn: $showsHitZoneOverlay)
+                        .toggleStyle(.button)
+                }
+                .padding(.horizontal)
+
                 Picker("Field Type", selection: $selectedFieldType) {
                     Text("Default").tag(KeyboardFieldType.default)
                     Text("Email").tag(KeyboardFieldType.emailAddress)
@@ -129,16 +146,19 @@ private struct LivePreviewView: View {
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
 
-                Spacer(minLength: 8)
+                Spacer(minLength: 4)
 
                 if let controller {
-                    KeyboardInputViewRepresentable(controller: controller)
-                        .frame(
-                            height: KeyboardLayoutMetrics.metrics(
-                                forWidth: 393,
-                                isCompactHeight: false
-                            ).totalHeight
-                        )
+                    KeyboardInputViewRepresentable(
+                        controller: controller,
+                        showsHitZoneOverlay: showsHitZoneOverlay
+                    )
+                    .frame(
+                        height: KeyboardLayoutMetrics.metrics(
+                            forWidth: 393,
+                            isCompactHeight: false
+                        ).totalHeight
+                    )
                 }
             }
             .padding(.top, 8)
@@ -147,6 +167,15 @@ private struct LivePreviewView: View {
             .onChange(of: selectedTheme) { _, newTheme in
                 themeStore.saveSelectedTheme(newTheme)
                 controller?.updateTheme(newTheme)
+            }
+            .onChange(of: selectedHitZoneAlgorithm) { _, newAlgorithm in
+                hitZoneStore.saveSelectedAlgorithm(newAlgorithm)
+                controller?.setHitZoneResolver(
+                    HitZoneResolverFactory.makeResolver(
+                        algorithm: newAlgorithm,
+                        model: lexiconModel
+                    )
+                )
             }
             .onChange(of: selectedFieldType) { _, newType in
                 mockProxy?.traits.keyboardType = newType
@@ -161,10 +190,25 @@ private struct LivePreviewView: View {
     }
 
     private func setupPreviewIfNeeded() {
-        guard controller == nil else { return }
+        let savedAlgorithm = hitZoneStore.loadSelectedAlgorithm()
+        if selectedHitZoneAlgorithm != savedAlgorithm {
+            selectedHitZoneAlgorithm = savedAlgorithm
+        }
+        guard controller == nil else {
+            controller?.setHitZoneResolver(
+                HitZoneResolverFactory.makeResolver(
+                    algorithm: savedAlgorithm,
+                    model: lexiconModel
+                )
+            )
+            return
+        }
 
         let initialTheme = themeStore.loadSelectedTheme()
         selectedTheme = initialTheme
+
+        let model = LexiconNextCharacterModel.bundled(locale: "en")
+        lexiconModel = model
 
         let scheme: KeyboardColorScheme = (systemColorScheme == .dark) ? .dark : .light
         let proxy = MockTextDocumentProxy(
@@ -178,7 +222,11 @@ private struct LivePreviewView: View {
         let keyboardController = KeyboardController(
             documentProxy: proxy,
             theme: initialTheme,
-            suggestionProvider: suggestionProvider
+            suggestionProvider: suggestionProvider,
+            hitZoneResolver: HitZoneResolverFactory.makeResolver(
+                algorithm: savedAlgorithm,
+                model: model
+            )
         )
         keyboardController.updateNeedsGlobeKey(false)
 
@@ -187,6 +235,7 @@ private struct LivePreviewView: View {
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
             MainActor.assumeIsolated {
+                keyboardController.warmUpHitZoneResolver()
                 suggestionProvider.warmUp()
             }
         }
@@ -195,6 +244,9 @@ private struct LivePreviewView: View {
 
 /// Guides the user through enabling the KeyboardExtension in iOS Settings.
 private struct SetupGuideView: View {
+    @State private var selectedHitZoneAlgorithm: HitZoneAlgorithm = .logOdds
+    private let hitZoneStore = HitZoneSettingsStore()
+
     var body: some View {
         NavigationStack {
             List {
@@ -202,7 +254,20 @@ private struct SetupGuideView: View {
                     Label("1. Open Settings → General → Keyboard", systemImage: "1.circle")
                     Label("2. Tap Keyboards → Add New Keyboard…", systemImage: "2.circle")
                     Label("3. Select Keyboard2", systemImage: "3.circle")
-                    Label("4. Tap Keyboard2 and enable Allow Full Access (for key clicks, haptics, and theme sync)", systemImage: "4.circle")
+                    Label("4. Tap Keyboard2 and enable Allow Full Access (for key clicks, haptics, and App Group settings sync)", systemImage: "4.circle")
+                }
+
+                Section {
+                    Picker("Dynamic Tap Zones", selection: $selectedHitZoneAlgorithm) {
+                        ForEach(HitZoneAlgorithm.allCases) { algorithm in
+                            Text(algorithm.displayName).tag(algorithm)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                } header: {
+                    Text("Tap Zone Algorithm")
+                } footer: {
+                    Text("Applies to both Live Preview and the system Keyboard Extension (with Full Access).")
                 }
 
                 Section {
@@ -214,8 +279,20 @@ private struct SetupGuideView: View {
                         Label("Open Settings", systemImage: "arrow.up.right.square")
                     }
                 }
+
+                Section("Lexicon Acknowledgements") {
+                    Text("English frequency data derived from Google Books Ngram v3 (CC BY 3.0), SCOWL, and the Leipzig Corpora Collection (CC BY 4.0), packaged via anomalyco/hex (MIT).")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
             .navigationTitle("Setup")
+            .onAppear {
+                selectedHitZoneAlgorithm = hitZoneStore.loadSelectedAlgorithm()
+            }
+            .onChange(of: selectedHitZoneAlgorithm) { _, newValue in
+                hitZoneStore.saveSelectedAlgorithm(newValue)
+            }
         }
     }
 }

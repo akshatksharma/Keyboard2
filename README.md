@@ -8,6 +8,7 @@ An iOS 26+ custom keyboard extension built for native feel, 120Hz responsiveness
   - Single `@MainActor @Observable KeyboardController` state owner
   - Data-driven `KeyboardLayoutProvider` (QWERTY, `123`, `#+=`, email/URL field adaptations, diacritic/TLD variants)
   - Geometry math (`KeyboardLayoutMetrics`, `KeyboardKeyLayoutAttributes` with edge-to-edge `hitFrame`s)
+  - Swappable dynamic tap zones (`KeyHitZoneResolving`, `GatedHitZoneResolver`, `LogOddsBorderHitZoneResolver`, `PatentAreaScalingHitZoneResolver`, memory-mapped `LexiconNextCharacterModel` + `en.k2lex`, App Group `HitZoneSettingsStore`)
   - Stateless `TextInputRules` (auto-caps with manual un-shift override, double-space period, word deletion, smart plane return)
   - `KeyRepeatController` (backspace char → word acceleration)
   - Tokenized `KeyboardTheme` + `KeyboardThemeStore`
@@ -15,11 +16,12 @@ An iOS 26+ custom keyboard extension built for native feel, 120Hz responsiveness
   - `KeyboardInputView` (`: UIInputView, UIInputViewAudioFeedback`) with iOS 26 `UIGlassEffect` backdrop & non-flickering height constraint
   - `KeyboardAccessoryBar` (3 suggestion slots + reserved dictation slot, driven by iOS 26 `updateProperties()`)
   - `KeyboardGridView` (pooled `KeyboardKeyView`s with manual frames—zero Auto Layout churn on Shift)
-  - `KeyboardTouchController` (multi-touch two-thumb rollover, hold-Shift+letter, slide-between-keys, backspace repeat, spacebar trackpad cursor scrubbing, long-press variants)
+  - `KeyboardTouchController` (multi-touch two-thumb rollover with post-rollover dynamic hit resolution, hold-Shift+letter, slide-between-keys with escape cushion, backspace repeat, spacebar trackpad cursor scrubbing, long-press variants)
+  - `HitZoneDebugOverlayView` (opt-in live decision-boundary heatmap in `Live Preview`)
   - `KeyCalloutView` & `KeyVariantsView`
   - `UITextCheckerSuggestionProvider` (`UITextChecker` + `UILexicon`)
 - **`Targets/KeyboardExtension`** — Thin `KeyboardViewController` (`: UIInputViewController`) + `UITextDocumentProxyAdapter`
-- **`Targets/KeyboardApp`** — Scene-based SwiftUI companion app (`Playground`, `Live Preview`, `Setup`)
+- **`Targets/KeyboardApp`** — Scene-based SwiftUI companion app (`Playground`, `Live Preview` with live Tap Zones switcher + overlay, `Setup`)
 
 ## Getting Started on macOS
 

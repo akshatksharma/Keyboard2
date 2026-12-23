@@ -24,6 +24,14 @@ final class KeyboardGridView: UIView {
         touchController.isActivelyTyping
     }
 
+    /// Opt-in live dynamic tap-zone overlay (used only in the companion app's Live Preview).
+    var showsHitZoneOverlay: Bool = false {
+        didSet {
+            guard showsHitZoneOverlay != oldValue else { return }
+            updateHitZoneOverlayVisibility()
+        }
+    }
+
     var metrics: KeyboardLayoutMetrics = .portraitPhone {
         didSet {
             if metrics != oldValue {
@@ -36,6 +44,7 @@ final class KeyboardGridView: UIView {
     private var keyViewPool: [KeyboardKeyView] = []
     private var activeViewsByKeyID: [KeyID: KeyboardKeyView] = [:]
     private(set) var currentAttributes: [KeyboardKeyLayoutAttributes] = []
+    private var hitZoneOverlayView: HitZoneDebugOverlayView?
 
     private var lastLayout: [[KeyboardKey]] = []
     private var lastLaidOutBounds: CGRect = .zero
@@ -96,27 +105,33 @@ final class KeyboardGridView: UIView {
             needsGlobeKey: controller.needsGlobeKey
         )
 
-        guard layout != lastLayout || bounds.size != lastLaidOutBounds.size else {
-            return
+        if layout != lastLayout || bounds.size != lastLaidOutBounds.size {
+            lastLayout = layout
+            lastLaidOutBounds = bounds
+
+            let attributes = KeyboardLayoutCalculator.attributes(
+                for: layout,
+                in: bounds.size,
+                metrics: metrics
+            )
+            currentAttributes = attributes
+
+            rebindPool(with: attributes)
+
+            let globeFrame = attributes.first(where: { $0.key.action == .globe })?.hitFrame
+            overlayDelegate?.gridView(self, didUpdateGlobeHitFrame: globeFrame)
+
+            // Ensure newly bound keys immediately receive current visual styling.
+            applyCurrentRenderContext()
         }
 
-        lastLayout = layout
-        lastLaidOutBounds = bounds
-
-        let attributes = KeyboardLayoutCalculator.attributes(
-            for: layout,
-            in: bounds.size,
-            metrics: metrics
-        )
-        currentAttributes = attributes
-
-        rebindPool(with: attributes)
-
-        let globeFrame = attributes.first(where: { $0.key.action == .globe })?.hitFrame
-        overlayDelegate?.gridView(self, didUpdateGlobeHitFrame: globeFrame)
-
-        // Ensure newly bound keys immediately receive current visual styling.
-        applyCurrentRenderContext()
+        if let overlay = hitZoneOverlayView {
+            overlay.frame = bounds
+            bringSubviewToFront(overlay)
+            if !overlay.isHidden {
+                overlay.setNeedsDisplay()
+            }
+        }
     }
 
     override func updateProperties() {
@@ -124,6 +139,31 @@ final class KeyboardGridView: UIView {
         // Visual state ONLY: shiftState, returnKeyType, theme, colorScheme, isTrackpadActive.
         // Changing these updates labels/colors with ZERO layout pass on KeyboardGridView.
         applyCurrentRenderContext()
+    }
+
+    private func updateHitZoneOverlayVisibility() {
+        if showsHitZoneOverlay {
+            let overlay: HitZoneDebugOverlayView
+            if let existing = hitZoneOverlayView {
+                overlay = existing
+            } else {
+                let created = HitZoneDebugOverlayView(controller: controller) { [weak self] in
+                    guard let self else { return ([], false) }
+                    return (self.currentAttributes, self.metrics.isLandscape)
+                }
+                addSubview(created)
+                hitZoneOverlayView = created
+                overlay = created
+            }
+            overlay.frame = bounds
+            bringSubviewToFront(overlay)
+            overlay.isHidden = false
+            overlay.setNeedsUpdateProperties()
+            overlay.setNeedsDisplay()
+        } else if let overlay = hitZoneOverlayView {
+            overlay.isHidden = true
+            overlay.setNeedsUpdateProperties()
+        }
     }
 
     func cancelActiveTouches() {

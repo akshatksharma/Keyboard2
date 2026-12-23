@@ -32,6 +32,12 @@ public final class KeyboardInputView: UIView, UIInputViewAudioFeedback {
         }
     }
 
+    /// Opt-in live dynamic tap-zone overlay for Live Preview debugging (default off).
+    public var showsHitZoneOverlay: Bool {
+        get { gridView.showsHitZoneOverlay }
+        set { gridView.showsHitZoneOverlay = newValue }
+    }
+
     private let managesOwnHeight: Bool
     private let rendersSystemBackdrop: Bool
 
