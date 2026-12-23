@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Observation
 
@@ -18,6 +19,9 @@ public final class KeyboardController {
     public private(set) var theme: KeyboardTheme
     public private(set) var suggestions: [TextSuggestion] = []
     public private(set) var isTrackpadActive: Bool = false
+    /// Monotonically incremented whenever text context or hit-zone strategy changes;
+    /// observed only by opt-in debug overlays so normal typing incurs zero layout/render churn.
+    public private(set) var hitZoneDisplayVersion: UInt64 = 0
 
     // MARK: - Derived Layout
 
@@ -40,6 +44,8 @@ public final class KeyboardController {
 
     @ObservationIgnored private weak var documentProxy: (any TextDocumentProxying)?
     @ObservationIgnored private var suggestionProvider: any TextSuggestionProviding
+    @ObservationIgnored private var hitZoneResolver: any KeyHitZoneResolving
+    @ObservationIgnored private var localeIdentifier: String = "en"
     @ObservationIgnored private let suggestionWorker: SuggestionWorker
     @ObservationIgnored private let keyRepeatController = KeyRepeatController()
     @ObservationIgnored private var suggestionDebounceWork: DispatchWorkItem?
@@ -57,12 +63,14 @@ public final class KeyboardController {
         documentProxy: (any TextDocumentProxying)? = nil,
         theme: KeyboardTheme = .system,
         suggestionProvider: any TextSuggestionProviding = EmptySuggestionProvider(),
+        hitZoneResolver: any KeyHitZoneResolving = StaticHitZoneResolver(),
         suggestionExecution: SuggestionWorker.Execution = .background,
         nowProvider: @escaping () -> Date = Date.init
     ) {
         self.documentProxy = documentProxy
         self.theme = theme
         self.suggestionProvider = suggestionProvider
+        self.hitZoneResolver = hitZoneResolver
         self.suggestionWorker = SuggestionWorker(execution: suggestionExecution)
         self.nowProvider = nowProvider
         if documentProxy != nil {
@@ -76,12 +84,82 @@ public final class KeyboardController {
         self.documentProxy = documentProxy
         hostShadow = nil
         suggestionSpaceBefore = nil
+        hitZoneResolver.didResetContext()
         syncHostContext()
     }
 
     public func setSuggestionProvider(_ provider: any TextSuggestionProviding) {
         self.suggestionProvider = provider
         scheduleSuggestionRefresh(contextBefore: typingContext)
+    }
+
+    public func setHitZoneResolver(_ resolver: any KeyHitZoneResolving) {
+        self.hitZoneResolver = resolver
+        bumpHitZoneDisplayVersion()
+    }
+
+    public func warmUpHitZoneResolver() {
+        hitZoneResolver.warmUp()
+    }
+
+    public func purgeHitZoneCaches() {
+        hitZoneResolver.purgeCaches()
+    }
+
+    public var currentTraits: TextInputTraits {
+        TextInputTraits(
+            keyboardType: keyboardType,
+            returnKeyType: returnKeyType,
+            autocapitalizationRule: autocapitalizationRule,
+            autocorrectionEnabled: autocorrectionEnabled,
+            colorScheme: colorScheme,
+            smartQuotesEnabled: smartQuotesEnabled,
+            smartDashesEnabled: smartDashesEnabled,
+            isSecureTextEntry: isSecureTextEntry,
+            enablesReturnKeyAutomatically: enablesReturnKeyAutomatically
+        )
+    }
+
+    /// Resolves a grid touch-down point through the active `KeyHitZoneResolving` strategy
+    /// against the latest post-rollover shadow context with zero host-proxy IPC.
+    public func resolveKeyHit(
+        at point: CGPoint,
+        in attributes: [KeyboardKeyLayoutAttributes],
+        gridSize: CGSize,
+        isLandscape: Bool
+    ) -> KeyHitZoneResolution? {
+        let contextAfter: String? = if let shadow = hostShadow {
+            shadow.after
+        } else {
+            documentProxy?.contextAfterInput
+        }
+        let input = KeyHitZoneInput(
+            point: point,
+            attributes: attributes,
+            gridSize: gridSize,
+            isLandscape: isLandscape,
+            plane: plane,
+            shiftState: shiftState,
+            traits: currentTraits,
+            contextBeforeInput: typingContext,
+            contextAfterInput: contextAfter,
+            localeIdentifier: localeIdentifier
+        )
+        return hitZoneResolver.resolve(input)
+    }
+
+    public func noteKeyCommitted(_ resolution: KeyHitZoneResolution, at point: CGPoint) {
+        hitZoneResolver.didCommit(resolution, at: point)
+        bumpHitZoneDisplayVersion()
+    }
+
+    public func noteKeySlideRetargeted(
+        from initial: KeyHitZoneResolution,
+        to final: KeyboardKeyLayoutAttributes,
+        at point: CGPoint
+    ) {
+        hitZoneResolver.didSlideRetarget(from: initial, to: final, at: point)
+        bumpHitZoneDisplayVersion()
     }
 
     public func updateTheme(_ theme: KeyboardTheme) {
@@ -106,9 +184,11 @@ public final class KeyboardController {
         guard plane != targetPlane else { return }
         plane = targetPlane
         lastSpaceTapTime = nil
+        hitZoneResolver.didResetContext()
         if targetPlane == .alphabetic {
             applyAutoCapitalizationIfNeeded(contextBefore: typingContext)
         }
+        bumpHitZoneDisplayVersion()
     }
 
     /// Full host trait & context synchronization (called on field appearance or external edits).
@@ -136,6 +216,7 @@ public final class KeyboardController {
         let context = typingContext
         applyAutoCapitalizationIfNeeded(contextBefore: context)
         scheduleSuggestionRefresh(contextBefore: context)
+        bumpHitZoneDisplayVersion()
     }
 
     /// Handles `UIInputViewController.textDidChange(_:)`.
@@ -156,6 +237,7 @@ public final class KeyboardController {
         hostShadow = nil
         lastSpaceTapTime = nil
         suggestionSpaceBefore = nil
+        hitZoneResolver.didResetContext()
         syncHostContext()
     }
 
@@ -171,6 +253,7 @@ public final class KeyboardController {
         hostShadow = nil
         lastSpaceTapTime = nil
         suggestionSpaceBefore = nil
+        hitZoneResolver.didResetContext()
         syncHostContext()
     }
 
@@ -359,6 +442,8 @@ public final class KeyboardController {
         applyAutoCapitalizationIfNeeded(contextBefore: afterContext)
         scheduleSuggestionRefresh(contextBefore: afterContext)
         markShadowEditCompleted()
+        hitZoneResolver.didDeleteBackward(contextBefore: afterContext)
+        bumpHitZoneDisplayVersion()
     }
 
     /// Deletes one word chunk using Option-Delete semantics for delete-key swipe-left gestures.
@@ -395,6 +480,8 @@ public final class KeyboardController {
         applyAutoCapitalizationIfNeeded(contextBefore: afterContext)
         scheduleSuggestionRefresh(contextBefore: afterContext)
         markShadowEditCompleted()
+        hitZoneResolver.didDeleteBackward(contextBefore: afterContext)
+        bumpHitZoneDisplayVersion()
         return deletedText
     }
 
@@ -415,6 +502,8 @@ public final class KeyboardController {
         applyAutoCapitalizationIfNeeded(contextBefore: afterContext)
         scheduleSuggestionRefresh(contextBefore: afterContext)
         markShadowEditCompleted()
+        hitZoneResolver.didResetContext()
+        bumpHitZoneDisplayVersion()
     }
 
     public func adjustCursor(by characterOffset: Int) {
@@ -424,9 +513,11 @@ public final class KeyboardController {
         suggestionSpaceBefore = nil
         shiftMachine.clearManualUnshift()
         documentProxy?.adjustTextPosition(byCharacterOffset: characterOffset)
+        hitZoneResolver.didResetContext()
         let context = typingContext
         applyAutoCapitalizationIfNeeded(contextBefore: context)
         scheduleSuggestionRefresh(contextBefore: context)
+        bumpHitZoneDisplayVersion()
     }
 
     public func setTrackpadActive(_ active: Bool) {
@@ -476,6 +567,8 @@ public final class KeyboardController {
         applyAutoCapitalizationIfNeeded(contextBefore: afterContext)
         scheduleSuggestionRefresh(contextBefore: afterContext)
         markShadowEditCompleted()
+        hitZoneResolver.didResetContext()
+        bumpHitZoneDisplayVersion()
     }
 
     public func cancelPendingSuggestions() {
@@ -571,6 +664,7 @@ public final class KeyboardController {
         applyAutoCapitalizationIfNeeded(contextBefore: afterContext)
         scheduleSuggestionRefresh(contextBefore: afterContext)
         markShadowEditCompleted()
+        bumpHitZoneDisplayVersion()
     }
 
     private func handleSpaceTap() {
@@ -653,6 +747,7 @@ public final class KeyboardController {
         applyAutoCapitalizationIfNeeded(contextBefore: afterContext)
         scheduleSuggestionRefresh(contextBefore: afterContext)
         markShadowEditCompleted()
+        bumpHitZoneDisplayVersion()
     }
 
     private func handleReturnTap() {
@@ -677,6 +772,7 @@ public final class KeyboardController {
         applyAutoCapitalizationIfNeeded(contextBefore: afterContext)
         scheduleSuggestionRefresh(contextBefore: afterContext)
         markShadowEditCompleted()
+        bumpHitZoneDisplayVersion()
     }
 
     private func applyAutoCapitalizationIfNeeded(contextBefore: String?) {
@@ -840,5 +936,9 @@ public final class KeyboardController {
         }
         shadow.sawExpected = true
         hostShadow = shadow
+    }
+
+    private func bumpHitZoneDisplayVersion() {
+        hitZoneDisplayVersion &+= 1
     }
 }

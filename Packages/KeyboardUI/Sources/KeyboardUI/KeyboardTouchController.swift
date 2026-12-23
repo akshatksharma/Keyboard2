@@ -46,6 +46,8 @@ final class KeyboardTouchController {
 
     private final class ActiveTouch {
         var attributes: KeyboardKeyLayoutAttributes
+        var initialResolution: KeyHitZoneResolution
+        var slideEscapeDistance: CGFloat?
         var startPoint: CGPoint
         var currentPoint: CGPoint
         let startTimestamp: TimeInterval
@@ -53,8 +55,14 @@ final class KeyboardTouchController {
         var mode: Mode = .normal
         var holdWorkItem: DispatchWorkItem?
 
-        init(attributes: KeyboardKeyLayoutAttributes, startPoint: CGPoint, startTimestamp: TimeInterval) {
-            self.attributes = attributes
+        init(
+            resolution: KeyHitZoneResolution,
+            startPoint: CGPoint,
+            startTimestamp: TimeInterval
+        ) {
+            self.attributes = resolution.attributes
+            self.initialResolution = resolution
+            self.slideEscapeDistance = resolution.slideEscapeDistance
             self.startPoint = startPoint
             self.currentPoint = startPoint
             self.startTimestamp = startTimestamp
@@ -146,21 +154,18 @@ final class KeyboardTouchController {
             let id = ObjectIdentifier(uiTouch)
             let point = uiTouch.location(in: view)
 
-            guard let hit = hitTest(point) else { continue }
+            guard let rawHit = staticHitTest(point) else { continue }
 
             // Globe is owned by the native UIButton overlay for handleInputModeList(from:with:).
-            if hit.key.action == .globe { continue }
+            if rawHit.key.action == .globe { continue }
 
             lastKeyTouchWallTime = nowWall
 
-            // 1. Cancel stale linger, depress the new keycap, and fire haptic/click
-            // BEFORE any rollover commit IPC so tactile & visual response has minimal latency.
-            delegate?.cancelLingers()
-            delegate?.setKeyPressed(hit.key.id, pressed: true)
+            // 1. Fire tactile/audio click immediately BEFORE any rollover IPC so haptic latency stays minimal.
             feedback.keyPressed()
 
             // Check whether Shift is going down while Space/Backspace is still held (preserves Caps Lock).
-            let preserveCapsLock = (hit.key.action == .shift) && activeTouches.values.contains { active in
+            let preserveCapsLock = (rawHit.key.action == .shift) && activeTouches.values.contains { active in
                 switch active.mode {
                 case .normal where active.attributes.key.action == .space:
                     return true
@@ -171,16 +176,34 @@ final class KeyboardTouchController {
                 }
             }
 
-            // 2. Flush any earlier pending character/symbol/space touch BEFORE processing this key
-            // (including Shift) so fast two-thumb rollovers preserve exact order and casing.
+            // 2. Flush any earlier pending character/symbol/space touch BEFORE dynamic hit resolution
+            // so fast two-thumb rollovers update `typingContext` (e.g. "sq" -> "u" claims "i" border)
+            // and preserve exact character order and casing.
             flushPendingTouches()
-            noteTypedDuringHeldPlaneSwitch(incomingAction: hit.key.action)
+            noteTypedDuringHeldPlaneSwitch(incomingAction: rawHit.key.action)
 
-            let active = ActiveTouch(attributes: hit, startPoint: point, startTimestamp: uiTouch.timestamp)
+            // 3. Resolve dynamic tap zones against the post-rollover context.
+            let resolution: KeyHitZoneResolution
+            if rawHit.key.isCharacterInput, let resolved = resolveHit(at: point) {
+                resolution = resolved
+            } else {
+                resolution = KeyHitZoneResolution(unadjusted: rawHit)
+            }
+            let hit = resolution.attributes
+
+            // 4. Cancel stale linger and depress the resolved keycap.
+            delegate?.cancelLingers()
+            delegate?.setKeyPressed(hit.key.id, pressed: true)
+
+            let active = ActiveTouch(
+                resolution: resolution,
+                startPoint: point,
+                startTimestamp: uiTouch.timestamp
+            )
             activeTouches[id] = active
             touchOrder.append(id)
 
-            // 3. Process key-specific touch-down actions (using post-rollover shift state).
+            // 5. Process key-specific touch-down actions (using post-rollover shift state).
             switch hit.key.action {
             case .shift:
                 active.mode = .shiftHolding(slideTarget: nil)
@@ -253,7 +276,7 @@ final class KeyboardTouchController {
                 }
 
             case let .shiftHolding(previousTarget):
-                let nextTarget = hitTest(point).flatMap { $0.key.isCharacterInput ? $0 : nil }
+                let nextTarget = staticHitTest(point).flatMap { $0.key.isCharacterInput ? $0 : nil }
                 if nextTarget?.key.id != previousTarget?.key.id {
                     if let previousTarget {
                         delegate?.setKeyPressed(previousTarget.key.id, pressed: false)
@@ -271,7 +294,7 @@ final class KeyboardTouchController {
 
             case let .planeSwitchHolding(returnPlane, previousTarget, hasSlid, typedWhileHeld):
                 guard !typedWhileHeld else { continue }
-                let nextTarget = hitTest(point).flatMap { $0.key.isCharacterInput ? $0 : nil }
+                let nextTarget = staticHitTest(point).flatMap { $0.key.isCharacterInput ? $0 : nil }
                 if nextTarget?.key.id != previousTarget?.key.id {
                     if let previousTarget {
                         delegate?.setKeyPressed(previousTarget.key.id, pressed: false)
@@ -342,7 +365,7 @@ final class KeyboardTouchController {
                 // downward onto Spacebar -> retarget cleanly to Spacebar.
                 if active.attributes.row == 2,
                    active.startPoint.y >= active.attributes.visualFrame.midY,
-                   let spaceHit = hitTest(point),
+                   let spaceHit = staticHitTest(point),
                    spaceHit.key.action == .space {
                     let dx = point.x - active.startPoint.x
                     let dy = point.y - active.startPoint.y
@@ -350,7 +373,10 @@ final class KeyboardTouchController {
                         active.cancelHoldWork()
                         delegate?.hideCallout()
                         delegate?.setKeyPressed(active.attributes.key.id, pressed: false)
+                        controller.noteKeySlideRetargeted(from: active.initialResolution, to: spaceHit, at: point)
                         active.attributes = spaceHit
+                        active.initialResolution = KeyHitZoneResolution(unadjusted: spaceHit)
+                        active.slideEscapeDistance = nil
                         active.startPoint = point
                         delegate?.setKeyPressed(spaceHit.key.id, pressed: true)
                         scheduleSpacebarTrackpad(for: id)
@@ -360,18 +386,24 @@ final class KeyboardTouchController {
 
                 // Require deliberate dwell AND border-cushion travel past the key's hitFrame
                 // so fast-tap thumb lift-off pre-travel never corrupts the intended character.
+                // Dynamically claimed touches use the resolver's tighter `slideEscapeDistance`
+                // so a user who sees an unexpected callout can nudge cleanly back onto the physical key.
                 let dwell = uiTouch.timestamp - active.startTimestamp
                 guard dwell >= Self.slideMinDwellSeconds else { continue }
                 let borderTravel = Self.distance(from: point, to: active.attributes.hitFrame)
-                guard borderTravel >= Self.characterBorderCushionPoints else { continue }
+                let borderCushion = active.slideEscapeDistance ?? Self.characterBorderCushionPoints
+                guard borderTravel >= borderCushion else { continue }
 
-                guard let newHit = hitTest(point), newHit.key.isCharacterInput else { continue }
+                guard let newHit = staticHitTest(point), newHit.key.isCharacterInput else { continue }
                 guard newHit.key.id != active.attributes.key.id else { continue }
 
                 active.cancelHoldWork()
 
                 delegate?.setKeyPressed(active.attributes.key.id, pressed: false)
+                controller.noteKeySlideRetargeted(from: active.initialResolution, to: newHit, at: point)
                 active.attributes = newHit
+                active.initialResolution = KeyHitZoneResolution(unadjusted: newHit)
+                active.slideEscapeDistance = nil
                 active.startPoint = point
                 delegate?.setKeyPressed(newHit.key.id, pressed: true)
 
@@ -415,6 +447,7 @@ final class KeyboardTouchController {
                     delegate?.setKeyPressed(slideTarget.key.id, pressed: false)
                     delegate?.hideCallout()
                     controller.commit(slideTarget.key)
+                    controller.noteKeyCommitted(KeyHitZoneResolution(unadjusted: slideTarget), at: point)
                 }
                 controller.endShiftPress()
 
@@ -426,6 +459,7 @@ final class KeyboardTouchController {
                 }
                 if !typedWhileHeld, let slideTarget {
                     controller.commit(slideTarget.key)
+                    controller.noteKeyCommitted(KeyHitZoneResolution(unadjusted: slideTarget), at: point)
                     controller.setPlane(returnPlane)
                 } else if typedWhileHeld {
                     flushPendingTouches()
@@ -458,10 +492,12 @@ final class KeyboardTouchController {
                 delegate?.hideCallout()
                 if let chosen {
                     controller.commit(active.attributes.key, overrideText: chosen)
+                    controller.noteKeyCommitted(KeyHitZoneResolution(unadjusted: active.attributes), at: active.startPoint)
                 }
 
             case .normal:
                 controller.commit(active.attributes.key)
+                controller.noteKeyCommitted(active.initialResolution, at: active.startPoint)
                 if active.attributes.key.isCharacterInput {
                     if activeTouches.isEmpty {
                         delegate?.lingerCharacterRelease(
@@ -527,12 +563,25 @@ final class KeyboardTouchController {
 
     // MARK: - Private Helpers
 
-    private func hitTest(_ point: CGPoint) -> KeyboardKeyLayoutAttributes? {
-        guard let attributes = delegate?.currentAttributes, !attributes.isEmpty else { return nil }
+    private func clampedGridPoint(_ point: CGPoint) -> CGPoint {
         // Clamp slight upward overshoot (from active-typing rim guard or empty bar passthrough) onto top-row keys.
         let clampedY = (point.y < 0 && point.y >= -18) ? 0 : point.y
-        let effectivePoint = CGPoint(x: point.x, y: clampedY)
-        return attributes.first { $0.contains(effectivePoint) }
+        return CGPoint(x: point.x, y: clampedY)
+    }
+
+    private func staticHitTest(_ point: CGPoint) -> KeyboardKeyLayoutAttributes? {
+        guard let attributes = delegate?.currentAttributes, !attributes.isEmpty else { return nil }
+        return KeyHitZoneGeometry.staticHit(at: clampedGridPoint(point), in: attributes)
+    }
+
+    private func resolveHit(at point: CGPoint) -> KeyHitZoneResolution? {
+        guard let delegate, !delegate.currentAttributes.isEmpty else { return nil }
+        return controller.resolveKeyHit(
+            at: clampedGridPoint(point),
+            in: delegate.currentAttributes,
+            gridSize: delegate.gridBounds.size,
+            isLandscape: delegate.isLandscapeLayout
+        )
     }
 
     private func standardLetterStepWidth(fallback: CGFloat) -> CGFloat {
@@ -544,9 +593,7 @@ final class KeyboardTouchController {
     }
 
     private static func distance(from point: CGPoint, to rect: CGRect) -> CGFloat {
-        let dx = max(rect.minX - point.x, 0, point.x - rect.maxX)
-        let dy = max(rect.minY - point.y, 0, point.y - rect.maxY)
-        return hypot(dx, dy)
+        KeyHitZoneGeometry.distance(from: point, to: rect)
     }
 
     private func noteTypedDuringHeldPlaneSwitch(incomingAction: KeyboardKey.Action) {
@@ -594,10 +641,12 @@ final class KeyboardTouchController {
                 delegate?.hideCallout()
                 if let chosen {
                     controller.commit(active.attributes.key, overrideText: chosen)
+                    controller.noteKeyCommitted(KeyHitZoneResolution(unadjusted: active.attributes), at: active.startPoint)
                 }
             } else {
                 delegate?.hideCallout()
                 controller.commit(active.attributes.key)
+                controller.noteKeyCommitted(active.initialResolution, at: active.startPoint)
             }
         }
     }

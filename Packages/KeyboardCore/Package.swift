@@ -16,6 +16,9 @@ let package = Package(
     targets: [
         .target(
             name: "KeyboardCore",
+            resources: [
+                .process("HitZones/Resources")
+            ],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]
